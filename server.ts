@@ -7,7 +7,7 @@ import { db as sqliteDb, initializeDatabase } from './server/db.ts';
 import { initializeSupabaseDatabase, withDatabaseContext } from './server/postgres.ts';
 import { apiRouter } from './server/routes.ts';
 
-const PORT = 3000;
+const PORT = process.env.PORT ? Number(process.env.PORT) : 3000;
 
 async function startServer() {
   // SQLite is retained as the one-time source for the Supabase backfill.
