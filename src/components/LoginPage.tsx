@@ -14,8 +14,8 @@ export function LoginPage() {
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset' | 'signup' | 'change'>(
     user?.must_change_password ? 'change' : 'login'
   );
-  const [identifier, setIdentifier] = useState('admin@nvc.gov.np');
-  const [password, setPassword] = useState('Nvc@2083');
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
