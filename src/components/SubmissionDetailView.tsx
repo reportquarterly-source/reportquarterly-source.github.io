@@ -16,6 +16,7 @@ import { useI18n } from '../context/I18nContext.tsx';
 import { OFFICIAL_INDICATORS } from '../data/nepalMasterData.ts';
 import { SubmissionFull, SubmissionStatus } from '../types/index.ts';
 import { formatBsDateDisplay, formatNum, formatPct, toDevanagariDigits } from '../utils/nepaliDate.ts';
+import { apiUrl } from '../utils/api.ts';
 import { IndicatorStateTag, StatusTag } from './NvcLogo.tsx';
 import { OfficialReportPreview } from './OfficialReportPreview.tsx';
 
@@ -157,7 +158,7 @@ export function SubmissionDetailView({ submissionId, onBack, onEditForm }: Props
   };
 
   const openFile = async (attId: number) => {
-    const res = await fetch(`/api/attachments/${attId}/file`, {
+    const res = await fetch(apiUrl(`/api/attachments/${attId}/file`), {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) return;

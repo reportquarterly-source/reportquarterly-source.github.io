@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Lock, Mail, Eye, EyeOff, ArrowRight, KeyRound, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
+import { apiUrl } from '../utils/api.ts';
 import emblem from '../../emblem.webp';
 import nepalFlag from '../../nepal.gif';
 import NepaliDate from 'nepali-date-converter';
@@ -48,7 +49,7 @@ export function LoginPage() {
 
   useEffect(() => {
     if (mode !== 'signup' || offices.length > 0) return;
-    fetch('/api/public/offices')
+    fetch(apiUrl('/api/public/offices'))
       .then(async (res) => {
         const data = await res.json();
         if (!res.ok) throw new Error(data?.error || 'कार्यालय सूची लोड गर्न सकिएन।');
@@ -74,7 +75,7 @@ export function LoginPage() {
     setInfoMsg('');
     setSignupLoading(true);
     try {
-      const res = await fetch('/api/auth/signup', {
+      const res = await fetch(apiUrl('/api/auth/signup'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...signup, office_id: Number(signup.office_id) }),
@@ -111,7 +112,7 @@ export function LoginPage() {
     setError('');
     setInfoMsg('');
     try {
-      const res = await fetch('/api/auth/forgot-password', {
+      const res = await fetch(apiUrl('/api/auth/forgot-password'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: resetEmail }),
@@ -130,7 +131,7 @@ export function LoginPage() {
     setError('');
     setInfoMsg('');
     try {
-      const res = await fetch('/api/auth/reset-password', {
+      const res = await fetch(apiUrl('/api/auth/reset-password'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: resetEmail, code: resetCode, newPassword }),

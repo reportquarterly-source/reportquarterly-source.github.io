@@ -12,6 +12,7 @@ import {
   ReportingPeriod,
   Role,
 } from '../types/index.ts';
+import { apiUrl } from '../utils/api.ts';
 
 export interface MasterData {
   provinces: Province[];
@@ -59,7 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         headers.set('Content-Type', 'application/json');
       }
 
-      const res = await fetch(url, { ...options, headers });
+      const res = await fetch(apiUrl(url), { ...options, headers });
       if (!res.ok) {
         let message = `Request failed (${res.status})`;
         try {
@@ -79,7 +80,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (url: string, filename: string) => {
       const headers = new Headers();
       if (token) headers.set('Authorization', `Bearer ${token}`);
-      const res = await fetch(url, { headers });
+      const res = await fetch(apiUrl(url), { headers });
       if (!res.ok) {
         throw new Error(`Download failed (${res.status})`);
       }
@@ -113,7 +114,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (identifier: string, password: string) => {
       setLoading(true);
       try {
-        const res = await fetch('/api/auth/login', {
+        const res = await fetch(apiUrl('/api/auth/login'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ identifier, password }),

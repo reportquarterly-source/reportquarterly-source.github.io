@@ -28,6 +28,7 @@ import {
   SubmissionFull,
 } from '../types/index.ts';
 import { getCurrentBsDate, toDevanagariDigits } from '../utils/nepaliDate.ts';
+import { apiUrl } from '../utils/api.ts';
 import { OfficialReportPreview } from './OfficialReportPreview.tsx';
 import { StatusTag } from './NvcLogo.tsx';
 
@@ -341,7 +342,7 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
 
   const openAttachmentPreview = async (attId: number, fileName: string, mime: string) => {
     try {
-      const res = await fetch(`/api/attachments/${attId}/file`, {
+      const res = await fetch(apiUrl(`/api/attachments/${attId}/file`), {
         headers: { Authorization: `Bearer ${localStorage.getItem('never') || ''}` },
       });
       void res;
@@ -353,7 +354,7 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
   const { token } = useAuth();
   const handleViewAttachment = async (attId: number, fileName: string, mime: string) => {
     try {
-      const res = await fetch(`/api/attachments/${attId}/file`, {
+      const res = await fetch(apiUrl(`/api/attachments/${attId}/file`), {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error('Failed to load attachment');
