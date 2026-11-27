@@ -13,7 +13,7 @@ if (!connectionString) {
   throw new Error('SUPABASE_DB_URL is required to connect to the Supabase database.');
 }
 
-const pool = new Pool({ connectionString, max: 10 });
+const pool = new Pool({ connectionString, max: process.env.VERCEL ? 1 : 10 });
 pool.on('error', (error) => {
   console.error('Unexpected PostgreSQL pool error:', error.message);
 });

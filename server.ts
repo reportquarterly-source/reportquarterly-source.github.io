@@ -3,9 +3,9 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
+import { createApiApp } from './server/app.ts';
 import { db as sqliteDb, initializeDatabase } from './server/db.ts';
-import { initializeSupabaseDatabase, withDatabaseContext } from './server/postgres.ts';
-import { apiRouter } from './server/routes.ts';
+import { initializeSupabaseDatabase } from './server/postgres.ts';
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 3000;
 
@@ -14,17 +14,7 @@ async function startServer() {
   initializeDatabase();
   await initializeSupabaseDatabase(sqliteDb);
 
-  const app = express();
-  app.set('trust proxy', true);
-  app.use(express.json({ limit: '10mb' }));
-
-  // Mount API routes
-  app.use('/api', withDatabaseContext, apiRouter);
-  app.use('/api', (error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (res.headersSent) return next(error);
-    console.error('API request failed:', error);
-    return res.status(500).json({ error: 'अनुरोध प्रक्रिया गर्न सकिएन।' });
-  });
+  const app = createApiApp();
 
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html'));
 
