@@ -2,7 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { DISTRICTS_77, MINISTRIES_SEED, OFFICIAL_INDICATORS, PROVINCES } from '../src/data/nepalMasterData.ts';
+import {
+  DISTRICTS_77,
+  LOCAL_LEVELS_SEED,
+  MINISTRIES_SEED,
+  OFFICIAL_INDICATORS,
+  PROVINCES,
+  getLocalLevelKey,
+} from '../src/data/nepalMasterData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
@@ -14,6 +21,13 @@ export const db = new DatabaseSync(DB_PATH);
 
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
+
+const NEXT_FISCAL_YEAR_PERIODS = [
+  { q: 1, qnp: 'पहिलो त्रैमासिक (श्रावण–असोज)', qen: 'Q1 (Shrawan–Ashwin)', start: '2084/04/01', end: '2084/06/31', deadlineBs: '2084/07/15', deadlineAd: '2027-10-30' },
+  { q: 2, qnp: 'दोस्रो त्रैमासिक (कात्तिक–पुस)', qen: 'Q2 (Kartik–Poush)', start: '2084/07/01', end: '2084/09/30', deadlineBs: '2084/10/15', deadlineAd: '2028-01-27' },
+  { q: 3, qnp: 'तेस्रो त्रैमासिक (माघ–चैत)', qen: 'Q3 (Magh–Chait)', start: '2084/10/01', end: '2084/12/30', deadlineBs: '2085/01/15', deadlineAd: '2028-04-28' },
+  { q: 4, qnp: 'चौथो त्रैमासिक (वैशाख–असार)', qen: 'Q4 (Baisakh–Ashadh)', start: '2085/01/01', end: '2085/03/31', deadlineBs: '2085/04/15', deadlineAd: '2028-07-31' },
+];
 
 function hashSeedPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -427,6 +441,253 @@ export function initializeDatabase() {
   if (roleCount === 0) {
     seedInitialData();
   }
+  migrateFiscalYearWindow();
+  migrateNepalMasterData();
+  migrateAdditionalNepalLocalLevels();
+}
+
+function migrateFiscalYearWindow() {
+  const migrationKey = 'migration_remove_fiscal_year_2082_83';
+  const applied = db.prepare('SELECT value FROM system_settings WHERE key = ?').get(migrationKey);
+  if (applied) return;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const currentFiscalYear = db.prepare('SELECT id FROM fiscal_years WHERE code = ?').get('2083/84') as
+      | { id: number }
+      | undefined;
+    if (!currentFiscalYear) {
+      throw new Error('Cannot remove fiscal year 2082/83 because fiscal year 2083/84 is missing.');
+    }
+
+    const oldFiscalYear = db.prepare('SELECT id FROM fiscal_years WHERE code = ?').get('2082/83') as
+      | { id: number }
+      | undefined;
+    if (oldFiscalYear) {
+      const oldSubmissionIds = `SELECT s.id
+        FROM submissions s
+        JOIN reporting_periods rp ON rp.id = s.reporting_period_id
+        WHERE rp.fiscal_year_id = ?`;
+      db.prepare(
+        `DELETE FROM audit_logs
+         WHERE entity_type = 'submission'
+           AND entity_id IN (SELECT CAST(id AS TEXT) FROM (${oldSubmissionIds}))`
+      ).run(oldFiscalYear.id);
+      db.prepare(`DELETE FROM notifications WHERE link_submission_id IN (${oldSubmissionIds})`).run(oldFiscalYear.id);
+      db.prepare(`DELETE FROM submissions WHERE reporting_period_id IN (
+        SELECT id FROM reporting_periods WHERE fiscal_year_id = ?
+      )`).run(oldFiscalYear.id);
+      db.prepare('DELETE FROM reporting_periods WHERE fiscal_year_id = ?').run(oldFiscalYear.id);
+      db.prepare('DELETE FROM fiscal_years WHERE id = ?').run(oldFiscalYear.id);
+    }
+
+    db.prepare(
+      `INSERT INTO fiscal_years (code, name_np, is_active)
+       VALUES ('2084/85', '२०८४/८५', 0)
+       ON CONFLICT(code) DO UPDATE SET name_np = excluded.name_np`
+    ).run();
+    const nextFiscalYear = db.prepare('SELECT id FROM fiscal_years WHERE code = ?').get('2084/85') as
+      | { id: number }
+      | undefined;
+    if (!nextFiscalYear) {
+      throw new Error('Could not create fiscal year 2084/85.');
+    }
+
+    const insertPeriod = db.prepare(
+      `INSERT INTO reporting_periods (
+         fiscal_year_id, quarter_number, quarter_name_np, quarter_name_en,
+         start_date_bs, end_date_bs, deadline_bs, deadline_ad, status
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'closed')
+       ON CONFLICT(fiscal_year_id, quarter_number) DO NOTHING`
+    );
+    for (const period of NEXT_FISCAL_YEAR_PERIODS) {
+      insertPeriod.run(
+        nextFiscalYear.id,
+        period.q,
+        period.qnp,
+        period.qen,
+        period.start,
+        period.end,
+        period.deadlineBs,
+        period.deadlineAd
+      );
+    }
+
+    db.prepare(
+      `INSERT INTO system_settings (key, value, description)
+       VALUES (?, '1', 'Migration removing fiscal year 2082/83 data')
+       ON CONFLICT(key) DO NOTHING`
+    ).run(migrationKey);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function migrateNepalMasterData() {
+  const migrationKey = 'migration_nepal_master_data_v1';
+  const applied = db.prepare('SELECT value FROM system_settings WHERE key = ?').get(migrationKey);
+  if (applied) return;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const ministryTarget = db.prepare('SELECT id FROM ministries WHERE id = 4').get();
+    if (!ministryTarget) {
+      throw new Error('Cannot update ministry names because the combined ministry record is missing.');
+    }
+
+    const legacyMinistry = db.prepare('SELECT id FROM ministries WHERE id = 5 AND code = ?').get('MOLCPA');
+    if (legacyMinistry) {
+      db.prepare('UPDATE departments SET ministry_id = 4 WHERE ministry_id = 5').run();
+      db.prepare('UPDATE government_offices SET ministry_id = 4 WHERE ministry_id = 5').run();
+      db.prepare('UPDATE users SET ministry_id = 4 WHERE ministry_id = 5').run();
+      db.prepare('DELETE FROM ministries WHERE id = 5').run();
+    }
+
+    const updateMinistry = db.prepare(
+      'UPDATE ministries SET code = ?, name_np = ?, name_en = ?, govt_level = ? WHERE id = ?'
+    );
+    const insertMinistry = db.prepare(
+      'INSERT INTO ministries (id, code, name_np, name_en, govt_level) VALUES (?, ?, ?, ?, ?)'
+    );
+    for (const ministry of MINISTRIES_SEED) {
+      const existing = db.prepare('SELECT id FROM ministries WHERE id = ?').get(ministry.id);
+      if (existing) {
+        updateMinistry.run(ministry.code, ministry.name_np, ministry.name_en, ministry.govt_level, ministry.id);
+      } else {
+        insertMinistry.run(ministry.id, ministry.code, ministry.name_np, ministry.name_en, ministry.govt_level);
+      }
+    }
+
+    const sourceLocalLevels = new Map(
+      LOCAL_LEVELS_SEED.map((localLevel) => [
+        getLocalLevelKey(localLevel.district_id, localLevel.name_np),
+        localLevel,
+      ])
+    );
+    if (sourceLocalLevels.size !== LOCAL_LEVELS_SEED.length) {
+      throw new Error('nepalData.js contains duplicate local-level names in the same district.');
+    }
+
+    const existingLocalLevels = db
+      .prepare('SELECT id, district_id, name_np FROM local_levels ORDER BY id')
+      .all() as Array<{ id: number; district_id: number; name_np: string }>;
+    const existingByKey = new Map<string, Array<{ id: number }>>();
+    for (const localLevel of existingLocalLevels) {
+      const key = getLocalLevelKey(localLevel.district_id, localLevel.name_np);
+      const matches = existingByKey.get(key) ?? [];
+      matches.push({ id: localLevel.id });
+      existingByKey.set(key, matches);
+    }
+
+    const retainedIds = new Set<number>();
+    const insertLocalLevel = db.prepare(
+      'INSERT INTO local_levels (district_id, type_np, name_np, name_en) VALUES (?, ?, ?, ?)'
+    );
+    const updateLocalLevel = db.prepare('UPDATE local_levels SET name_np = ? WHERE id = ?');
+    const remapOfficeLocalLevel = db.prepare(
+      'UPDATE government_offices SET local_level_id = ? WHERE local_level_id = ?'
+    );
+    const deleteLocalLevel = db.prepare('DELETE FROM local_levels WHERE id = ?');
+
+    for (const [key, localLevel] of sourceLocalLevels) {
+      const matches = existingByKey.get(key) ?? [];
+      const primaryId = matches[0]?.id;
+      if (primaryId === undefined) {
+        insertLocalLevel.run(localLevel.district_id, localLevel.type_np, localLevel.name_np, localLevel.name_en);
+        continue;
+      }
+
+      retainedIds.add(primaryId);
+      updateLocalLevel.run(localLevel.name_np, primaryId);
+      for (const duplicate of matches.slice(1)) {
+        remapOfficeLocalLevel.run(primaryId, duplicate.id);
+        deleteLocalLevel.run(duplicate.id);
+      }
+    }
+
+    for (const localLevel of existingLocalLevels) {
+      if (retainedIds.has(localLevel.id)) continue;
+      const officeReference = db
+        .prepare('SELECT id FROM government_offices WHERE local_level_id = ? LIMIT 1')
+        .get(localLevel.id);
+      if (officeReference) {
+        throw new Error(`Cannot remove unmatched local level ${localLevel.id}; a government office still references it.`);
+      }
+      deleteLocalLevel.run(localLevel.id);
+    }
+
+    db.prepare(
+      `INSERT INTO system_settings (key, value, description)
+       VALUES (?, '1', 'Align ministry and local-level names with nepalData.js')
+       ON CONFLICT(key) DO NOTHING`
+    ).run(migrationKey);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function migrateAdditionalNepalLocalLevels() {
+  const migrationKey = 'migration_nepal_local_levels_v2';
+  const applied = db.prepare('SELECT value FROM system_settings WHERE key = ?').get(migrationKey);
+  if (applied) return;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const sourceLocalLevels = new Map(
+      LOCAL_LEVELS_SEED.map((localLevel) => [
+        getLocalLevelKey(localLevel.district_id, localLevel.name_np),
+        localLevel,
+      ])
+    );
+    if (sourceLocalLevels.size !== LOCAL_LEVELS_SEED.length) {
+      throw new Error('nepalData.js contains duplicate local-level names in the same district.');
+    }
+
+    const existingLocalLevels = db
+      .prepare('SELECT id, district_id, name_np FROM local_levels')
+      .all() as Array<{ id: number; district_id: number; name_np: string }>;
+    const existingByKey = new Map<string, number>();
+    for (const localLevel of existingLocalLevels) {
+      existingByKey.set(getLocalLevelKey(localLevel.district_id, localLevel.name_np), localLevel.id);
+    }
+
+    const insertLocalLevel = db.prepare(
+      'INSERT INTO local_levels (district_id, type_np, name_np, name_en) VALUES (?, ?, ?, ?)'
+    );
+    const updateLocalLevel = db.prepare('UPDATE local_levels SET name_np = ? WHERE id = ?');
+    for (const [key, localLevel] of sourceLocalLevels) {
+      const existingId = existingByKey.get(key);
+      if (existingId === undefined) {
+        const inserted = insertLocalLevel.run(
+          localLevel.district_id,
+          localLevel.type_np,
+          localLevel.name_np,
+          localLevel.name_en
+        );
+        existingByKey.set(key, Number(inserted.lastInsertRowid));
+      } else {
+        updateLocalLevel.run(localLevel.name_np, existingId);
+      }
+    }
+
+    if (existingByKey.size < sourceLocalLevels.size) {
+      throw new Error('Not all local levels from nepalData.js were synchronized.');
+    }
+
+    db.prepare(
+      `INSERT INTO system_settings (key, value, description)
+       VALUES (?, '1', 'Sync additional local levels from nepalData.js')
+       ON CONFLICT(key) DO NOTHING`
+    ).run(migrationKey);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 function seedInitialData() {
@@ -452,35 +713,9 @@ function seedInitialData() {
     const insDist = db.prepare('INSERT INTO districts (id, province_id, geo_key, name_np, name_en) VALUES (?, ?, ?, ?, ?)');
     for (const d of DISTRICTS_77) insDist.run(d.id, d.province_id, d.geo_key, d.name_np, d.name_en);
 
-    // 4. Local Levels (representative municipalities across key districts)
-    const localLevelsSeed = [
-      { district_id: 27, type_np: 'महानगरपालिका', name_np: 'काठमाडौं महानगरपालिका', name_en: 'Kathmandu Metropolitan City' },
-      { district_id: 29, type_np: 'महानगरपालिका', name_np: 'ललितपुर महानगरपालिका', name_en: 'Lalitpur Metropolitan City' },
-      { district_id: 23, type_np: 'नगरपालिका', name_np: 'भक्तपुर नगरपालिका', name_en: 'Bhaktapur Municipality' },
-      { district_id: 38, type_np: 'महानगरपालिका', name_np: 'पोखरा महानगरपालिका', name_en: 'Pokhara Metropolitan City' },
-      { district_id: 6, type_np: 'महानगरपालिका', name_np: 'विराटनगर महानगरपालिका', name_en: 'Biratnagar Metropolitan City' },
-      { district_id: 18, type_np: 'महानगरपालिका', name_np: 'वीरगञ्ज महानगरपालिका', name_en: 'Birgunj Metropolitan City' },
-      { district_id: 24, type_np: 'महानगरपालिका', name_np: 'भरतपुर महानगरपालिका', name_en: 'Bharatpur Metropolitan City' },
-      { district_id: 16, type_np: 'उपमहानगरपालिका', name_np: 'जनकपुरधाम उपमहानगरपालिका', name_en: 'Janakpurdham Sub-Metropolitan' },
-      { district_id: 58, type_np: 'उपमहानगरपालिका', name_np: 'बुटवल उपमहानगरपालिका', name_en: 'Butwal Sub-Metropolitan' },
-      { district_id: 48, type_np: 'उपमहानगरपालिका', name_np: 'नेपालगञ्ज उपमहानगरपालिका', name_en: 'Nepalgunj Sub-Metropolitan' },
-      { district_id: 76, type_np: 'उपमहानगरपालिका', name_np: 'धनगढी उपमहानगरपालिका', name_en: 'Dhangadhi Sub-Metropolitan' },
-      { district_id: 67, type_np: 'नगरपालिका', name_np: 'वीरेन्द्रनगर नगरपालिका', name_en: 'Birendranagar Municipality' },
-      { district_id: 74, type_np: 'नगरपालिका', name_np: 'महाकाली नगरपालिका', name_en: 'Mahakali Municipality' },
-      { district_id: 74, type_np: 'गाउँपालिका', name_np: 'ब्यास गाउँपालिका', name_en: 'Byas Rural Municipality' },
-      { district_id: 4, type_np: 'नगरपालिका', name_np: 'भद्रपुर नगरपालिका', name_en: 'Bhadrapur Municipality' },
-      { id: 16, district_id: 11, type_np: 'उपमहानगरपालिका', name_np: 'इटहरी उपमहानगरपालिका', name_en: 'Itahari Sub-Metropolitan' },
-      { id: 17, district_id: 30, type_np: 'उपमहानगरपालिका', name_np: 'हेटौंडा उपमहानगरपालिका', name_en: 'Hetauda Sub-Metropolitan' },
-      { id: 18, district_id: 50, type_np: 'उपमहानगरपालिका', name_np: 'घोराही उपमहानगरपालिका', name_en: 'Ghorahi Sub-Metropolitan' },
-      { id: 19, district_id: 63, type_np: 'नगरपालिका', name_np: 'चन्दननाथ नगरपालिका', name_en: 'Chandannath Municipality' },
-      { id: 20, district_id: 41, type_np: 'गाउँपालिका', name_np: 'घरपझोङ गाउँपालिका', name_en: 'Gharapjhong Rural Municipality' },
-      { id: 21, district_id: 77, type_np: 'नगरपालिका', name_np: 'भीमदत्त नगरपालिका', name_en: 'Bhimdatta Municipality' },
-      { id: 22, district_id: 15, type_np: 'उपमहानगरपालिका', name_np: 'कलैया उपमहानगरपालिका', name_en: 'Kalaiya Sub-Metropolitan' },
-      { id: 23, district_id: 37, type_np: 'नगरपालिका', name_np: 'गोरखा नगरपालिका', name_en: 'Gorkha Municipality' },
-      { id: 24, district_id: 61, type_np: 'गाउँपालिका', name_np: 'सिमकोट गाउँपालिका', name_en: 'Simkot Rural Municipality' },
-    ];
-    const insLL = db.prepare('INSERT INTO local_levels (district_id, type_np, name_np, name_en) VALUES (?, ?, ?, ?)');
-    for (const ll of localLevelsSeed) insLL.run(ll.district_id, ll.type_np, ll.name_np, ll.name_en);
+    // 4. All local levels from the provided Nepal master data
+    const insLL = db.prepare('INSERT INTO local_levels (id, district_id, type_np, name_np, name_en) VALUES (?, ?, ?, ?, ?)');
+    for (const ll of LOCAL_LEVELS_SEED) insLL.run(ll.id, ll.district_id, ll.type_np, ll.name_np, ll.name_en);
 
     // 5. Ministries & Departments
     const insMin = db.prepare('INSERT INTO ministries (id, code, name_np, name_en, govt_level) VALUES (?, ?, ?, ?, ?)');
@@ -491,8 +726,8 @@ function seedInitialData() {
       { id: 2, ministry_id: 2, name_np: 'राष्ट्रिय परिचयपत्र तथा पञ्जीकरण विभाग', name_en: 'Dept. of National ID & Civil Registration' },
       { id: 3, ministry_id: 3, name_np: 'आन्तरिक राजस्व विभाग', name_en: 'Inland Revenue Department' },
       { id: 4, ministry_id: 3, name_np: 'भन्सार विभाग', name_en: 'Department of Customs' },
-      { id: 5, ministry_id: 5, name_np: 'भूमि व्यवस्थापन तथा अभिलेख विभाग', name_en: 'Dept. of Land Management & Archive' },
-      { id: 6, ministry_id: 5, name_np: 'नापी विभाग', name_en: 'Survey Department' },
+      { id: 5, ministry_id: 4, name_np: 'भूमि व्यवस्थापन तथा अभिलेख विभाग', name_en: 'Dept. of Land Management & Archive' },
+      { id: 6, ministry_id: 4, name_np: 'नापी विभाग', name_en: 'Survey Department' },
       { id: 7, ministry_id: 6, name_np: 'यातायात व्यवस्था विभाग', name_en: 'Dept. of Transport Management' },
       { id: 8, ministry_id: 4, name_np: 'स्थानीय तह समन्वय महाशाखा', name_en: 'Local Level Coordination Division' },
       { id: 9, ministry_id: 7, name_np: 'स्वास्थ्य सेवा विभाग', name_en: 'Dept. of Health Services' },
@@ -532,7 +767,7 @@ function seedInitialData() {
       // Bagmati (3)
       { id: 1, code: 'NVC-FED-001', nnp: 'जिल्ला प्रशासन कार्यालय, काठमाडौं', nen: 'District Administration Office, Kathmandu', tnp: 'जिल्ला प्रशासन कार्यालय', ten: 'District Administration Office', lvl: 'federal', min: 2, dep: 1, prov: 3, dist: 27, ll: 1, addrnp: 'बबरमहल, काठमाडौं', addren: 'Babarmahal, Kathmandu', head: 'ऋषिराम तिवारी (प्रमुख जिल्ला अधिकारी)', hdes: 'प्रमुख जिल्ला अधिकारी', ph: '01-4262478', em: 'dao.ktm@moha.gov.np', web: 'https://daokathmandu.moha.gov.np' },
       { id: 2, code: 'NVC-LOC-002', nnp: 'ललितपुर महानगरपालिका', nen: 'Lalitpur Metropolitan City', tnp: 'स्थानीय तह', ten: 'Local Government', lvl: 'local', min: 4, dep: 8, prov: 3, dist: 29, ll: 2, addrnp: 'पुल्चोक, ललितपुर', addren: 'Pulchowk, Lalitpur', head: 'चिरिबाबु महर्जन / प्रमुख प्रशासकीय अधिकृत', hdes: 'प्रमुख प्रशासकीय अधिकृत', ph: '01-5521571', em: 'info@lalitpurmun.gov.np', web: 'https://lalitpurmun.gov.np' },
-      { id: 3, code: 'NVC-FED-003', nnp: 'मालपोत कार्यालय, डिल्लीबजार', nen: 'Land Revenue Office, Dillibazar', tnp: 'मालपोत कार्यालय', ten: 'Land Revenue Office', lvl: 'federal', min: 5, dep: 5, prov: 3, dist: 27, ll: 1, addrnp: 'डिल्लीबजार, काठमाडौं', addren: 'Dillibazar, Kathmandu', head: 'कमल प्रसाद तिमिल्सिना (प्रमुख मालपोत अधिकृत)', hdes: 'प्रमुख मालपोत अधिकृत', ph: '01-4411234', em: 'lro.dillibazar@molcpa.gov.np', web: 'https://dolma.gov.np' },
+      { id: 3, code: 'NVC-FED-003', nnp: 'मालपोत कार्यालय, डिल्लीबजार', nen: 'Land Revenue Office, Dillibazar', tnp: 'मालपोत कार्यालय', ten: 'Land Revenue Office', lvl: 'federal', min: 4, dep: 5, prov: 3, dist: 27, ll: 1, addrnp: 'डिल्लीबजार, काठमाडौं', addren: 'Dillibazar, Kathmandu', head: 'कमल प्रसाद तिमिल्सिना (प्रमुख मालपोत अधिकृत)', hdes: 'प्रमुख मालपोत अधिकृत', ph: '01-4411234', em: 'lro.dillibazar@molcpa.gov.np', web: 'https://dolma.gov.np' },
       { id: 4, code: 'NVC-FED-004', nnp: 'आन्तरिक राजस्व कार्यालय, बानेश्वर', nen: 'Inland Revenue Office, Baneshwor', tnp: 'आन्तरिक राजस्व कार्यालय', ten: 'Inland Revenue Office', lvl: 'federal', min: 3, dep: 3, prov: 3, dist: 27, ll: 1, addrnp: 'नयाँ बानेश्वर, काठमाडौं', addren: 'New Baneshwor, Kathmandu', head: 'सुमन दाहाल (प्रमुख कर अधिकृत)', hdes: 'प्रमुख कर अधिकृत', ph: '01-4782311', em: 'iro.baneshwor@ird.gov.np', web: 'https://ird.gov.np' },
       { id: 5, code: 'NVC-PRV-005', nnp: 'यातायात व्यवस्था कार्यालय, एकान्तकुना', nen: 'Transport Management Office, Ekantakuna', tnp: 'यातायात व्यवस्था कार्यालय', ten: 'Transport Management Office', lvl: 'provincial', min: 6, dep: 7, prov: 3, dist: 29, ll: 2, addrnp: 'एकान्तकुना, ललितपुर', addren: 'Ekantakuna, Lalitpur', head: 'राजुभाइ कुसवाह (कार्यालय प्रमुख)', hdes: 'कार्यालय प्रमुख', ph: '01-5001812', em: 'tmo.ekantakuna@bagamati.gov.np', web: 'https://dotm.bagamati.gov.np' },
       { id: 6, code: 'NVC-LOC-006', nnp: 'भक्तपुर नगरपालिका', nen: 'Bhaktapur Municipality', tnp: 'स्थानीय तह', ten: 'Local Government', lvl: 'local', min: 4, dep: 8, prov: 3, dist: 23, ll: 3, addrnp: 'दरबार क्षेत्र, भक्तपुर', addren: 'Durbar Square, Bhaktapur', head: 'वसन्त भट्टराई (प्रमुख प्रशासकीय अधिकृत)', hdes: 'प्रमुख प्रशासकीय अधिकृत', ph: '01-6610988', em: 'info@bhaktapurmun.gov.np', web: 'https://bhaktapurmun.gov.np' },
@@ -544,7 +779,7 @@ function seedInitialData() {
       // Koshi (1)
       { id: 11, code: 'NVC-FED-011', nnp: 'जिल्ला प्रशासन कार्यालय, मोरङ', nen: 'District Administration Office, Morang', tnp: 'जिल्ला प्रशासन कार्यालय', ten: 'District Administration Office', lvl: 'federal', min: 2, dep: 1, prov: 1, dist: 6, ll: 5, addrnp: 'विराटनगर, मोरङ', addren: 'Biratnagar, Morang', head: 'प्रेम प्रसाद भट्टराई (प्रमुख जिल्ला अधिकारी)', hdes: 'प्रमुख जिल्ला अधिकारी', ph: '021-515444', em: 'dao.morang@moha.gov.np', web: 'https://daomorang.moha.gov.np' },
       { id: 12, code: 'NVC-LOC-012', nnp: 'विराटनगर महानगरपालिका', nen: 'Biratnagar Metropolitan City', tnp: 'स्थानीय तह', ten: 'Local Government', lvl: 'local', min: 4, dep: 8, prov: 1, dist: 6, ll: 5, addrnp: 'विराटनगर, मोरङ', addren: 'Biratnagar, Morang', head: 'राजेन्द्र पराजुली (प्रमुख प्रशासकीय अधिकृत)', hdes: 'प्रमुख प्रशासकीय अधिकृत', ph: '021-512233', em: 'info@biratnagarmun.gov.np', web: 'https://biratnagarmun.gov.np' },
-      { id: 13, code: 'NVC-FED-013', nnp: 'मालपोत कार्यालय, झापा', nen: 'Land Revenue Office, Jhapa', tnp: 'मालपोत कार्यालय', ten: 'Land Revenue Office', lvl: 'federal', min: 5, dep: 5, prov: 1, dist: 4, ll: 15, addrnp: 'भद्रपुर, झापा', addren: 'Bhadrapur, Jhapa', head: 'योगेन्द्र दुलाल (प्रमुख मालपोत अधिकृत)', hdes: 'प्रमुख मालपोत अधिकृत', ph: '023-520144', em: 'lro.jhapa@molcpa.gov.np', web: 'https://dolma.gov.np' },
+      { id: 13, code: 'NVC-FED-013', nnp: 'मालपोत कार्यालय, झापा', nen: 'Land Revenue Office, Jhapa', tnp: 'मालपोत कार्यालय', ten: 'Land Revenue Office', lvl: 'federal', min: 4, dep: 5, prov: 1, dist: 4, ll: 15, addrnp: 'भद्रपुर, झापा', addren: 'Bhadrapur, Jhapa', head: 'योगेन्द्र दुलाल (प्रमुख मालपोत अधिकृत)', hdes: 'प्रमुख मालपोत अधिकृत', ph: '023-520144', em: 'lro.jhapa@molcpa.gov.np', web: 'https://dolma.gov.np' },
       { id: 14, code: 'NVC-LOC-014', nnp: 'इटहरी उपमहानगरपालिका', nen: 'Itahari Sub-Metropolitan City', tnp: 'स्थानीय तह', ten: 'Local Government', lvl: 'local', min: 4, dep: 8, prov: 1, dist: 11, ll: 16, addrnp: 'इटहरी, सुनसरी', addren: 'Itahari, Sunsari', head: 'रामचरित्र मेहता (प्रमुख प्रशासकीय अधिकृत)', hdes: 'प्रमुख प्रशासकीय अधिकृत', ph: '025-580112', em: 'info@itaharimun.gov.np', web: 'https://itaharimun.gov.np' },
       { id: 15, code: 'NVC-FED-015', nnp: 'आन्तरिक राजस्व कार्यालय, धरान', nen: 'Inland Revenue Office, Dharan', tnp: 'आन्तरिक राजस्व कार्यालय', ten: 'Inland Revenue Office', lvl: 'federal', min: 3, dep: 3, prov: 1, dist: 11, ll: 16, addrnp: 'धरान, सुनसरी', addren: 'Dharan, Sunsari', head: 'तीर्थराज बराल (प्रमुख कर अधिकृत)', hdes: 'प्रमुख कर अधिकृत', ph: '025-520876', em: 'iro.dharan@ird.gov.np', web: 'https://ird.gov.np' },
       { id: 16, code: 'NVC-FED-016', nnp: 'जिल्ला प्रशासन कार्यालय, इलाम', nen: 'District Administration Office, Ilam', tnp: 'जिल्ला प्रशासन कार्यालय', ten: 'District Administration Office', lvl: 'federal', min: 2, dep: 1, prov: 1, dist: 3, ll: null, addrnp: 'इलाम बजार, इलाम', addren: 'Ilam Bazar, Ilam', head: 'कल्पना श्रेष्ठ (प्रमुख जिल्ला अधिकारी)', hdes: 'प्रमुख जिल्ला अधिकारी', ph: '027-520022', em: 'dao.ilam@moha.gov.np', web: 'https://daoilam.moha.gov.np' },
@@ -554,7 +789,7 @@ function seedInitialData() {
       { id: 18, code: 'NVC-LOC-018', nnp: 'जनकपुरधाम उपमहानगरपालिका', nen: 'Janakpurdham Sub-Metropolitan City', tnp: 'स्थानीय तह', ten: 'Local Government', lvl: 'local', min: 4, dep: 8, prov: 2, dist: 16, ll: 8, addrnp: 'जनकपुरधाम, धनुषा', addren: 'Janakpurdham, Dhanusha', head: 'मिथिला विहारी ठाकुर (प्रमुख प्रशासकीय अधिकृत)', hdes: 'प्रमुख प्रशासकीय अधिकृत', ph: '041-520345', em: 'info@janakpurmun.gov.np', web: 'https://janakpurmun.gov.np' },
       { id: 19, code: 'NVC-FED-019', nnp: 'वीरगञ्ज भन्सार कार्यालय', nen: 'Birgunj Customs Office', tnp: 'भन्सार कार्यालय', ten: 'Customs Office', lvl: 'federal', min: 3, dep: 4, prov: 2, dist: 18, ll: 6, addrnp: 'वीरगञ्ज, पर्सा', addren: 'Birgunj, Parsa', head: 'दीपक लामिछाने (प्रमुख भन्सार प्रशासक)', hdes: 'प्रमुख भन्सार प्रशासक', ph: '051-522121', em: 'birgunj@customs.gov.np', web: 'https://customs.gov.np' },
       { id: 20, code: 'NVC-LOC-020', nnp: 'कलैया उपमहानगरपालिका', nen: 'Kalaiya Sub-Metropolitan City', tnp: 'स्थानीय तह', ten: 'Local Government', lvl: 'local', min: 4, dep: 8, prov: 2, dist: 15, ll: 22, addrnp: 'कलैया, बारा', addren: 'Kalaiya, Bara', head: 'नाथु साह (प्रमुख प्रशासकीय अधिकृत)', hdes: 'प्रमुख प्रशासकीय अधिकृत', ph: '053-550111', em: 'info@kalaiyamun.gov.np', web: 'https://kalaiyamun.gov.np' },
-      { id: 21, code: 'NVC-FED-021', nnp: 'मालपोत कार्यालय, सप्तरी', nen: 'Land Revenue Office, Saptari', tnp: 'मालपोत कार्यालय', ten: 'Land Revenue Office', lvl: 'federal', min: 5, dep: 5, prov: 2, dist: 20, ll: null, addrnp: 'राजविराज, सप्तरी', addren: 'Rajbiraj, Saptari', head: 'रामकुमार यादव (प्रमुख मालपोत अधिकृत)', hdes: 'प्रमुख मालपोत अधिकृत', ph: '031-520411', em: 'lro.saptari@molcpa.gov.np', web: 'https://dolma.gov.np' },
+      { id: 21, code: 'NVC-FED-021', nnp: 'मालपोत कार्यालय, सप्तरी', nen: 'Land Revenue Office, Saptari', tnp: 'मालपोत कार्यालय', ten: 'Land Revenue Office', lvl: 'federal', min: 4, dep: 5, prov: 2, dist: 20, ll: null, addrnp: 'राजविराज, सप्तरी', addren: 'Rajbiraj, Saptari', head: 'रामकुमार यादव (प्रमुख मालपोत अधिकृत)', hdes: 'प्रमुख मालपोत अधिकृत', ph: '031-520411', em: 'lro.saptari@molcpa.gov.np', web: 'https://dolma.gov.np' },
 
       // Gandaki (4)
       { id: 22, code: 'NVC-FED-022', nnp: 'जिल्ला प्रशासन कार्यालय, कास्की', nen: 'District Administration Office, Kaski', tnp: 'जिल्ला प्रशासन कार्यालय', ten: 'District Administration Office', lvl: 'federal', min: 2, dep: 1, prov: 4, dist: 38, ll: 4, addrnp: 'शहीदचोक, पोखरा', addren: 'Shahid Chowk, Pokhara', head: 'भरतमणि पाण्डे (प्रमुख जिल्ला अधिकारी)', hdes: 'प्रमुख जिल्ला अधिकारी', ph: '061-462222', em: 'dao.kaski@moha.gov.np', web: 'https://daokaski.moha.gov.np' },

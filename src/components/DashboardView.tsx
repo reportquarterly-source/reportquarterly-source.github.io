@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -11,11 +11,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Download, Filter, RotateCcw, X } from 'lucide-react';
+import { CalendarDays, Download, Filter, RotateCcw, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
 import { DashboardAnalytics, DashboardFilters, GovtLevel, SubmissionListItem, SubmissionStatus } from '../types/index.ts';
 import { formatNum, formatPct, toDevanagariDigits } from '../utils/nepaliDate.ts';
+import { getNepaliCalendarApi } from '../utils/nepaliCalendar.ts';
 import { NepalMap } from './NepalMap.tsx';
 import { StatusTag } from './NvcLogo.tsx';
 
@@ -52,6 +53,8 @@ export function DashboardView({ onOpenSubmission }: Props) {
   const [error, setError] = useState('');
   const [kpiDrawer, setKpiDrawer] = useState<{ title: string; list: SubmissionListItem[] } | null>(null);
   const [activeSectionTab, setActiveSectionTab] = useState<'overview' | 'ministry' | 'indicators' | 'services' | 'trends'>('overview');
+  const dateFromInput = useRef<HTMLInputElement>(null);
+  const dateToInput = useRef<HTMLInputElement>(null);
 
   const queryString = useMemo(() => {
     const p = new URLSearchParams();
@@ -96,6 +99,42 @@ export function DashboardView({ onOpenSubmission }: Props) {
 
   const toggleArr = <T,>(arr: T[], val: T): T[] =>
     arr.includes(val) ? arr.filter((x) => x !== val) : [...arr, val];
+
+  const formatFilterDate = (adDate: string) => {
+    if (!adDate) return '';
+    const bsDate = getNepaliCalendarApi().convertADtoBS(adDate);
+    return bsDate ? toDevanagariDigits(bsDate.replace(/-/g, '/')) : '';
+  };
+
+  const openNepaliDatePicker = (
+    input: HTMLInputElement | null,
+    currentAdDate: string,
+    filter: 'dateFrom' | 'dateTo'
+  ) => {
+    if (!input) return;
+
+    const calendar = getNepaliCalendarApi();
+    const today = calendar.getCurrentDate();
+    const convertedDate = currentAdDate ? calendar.convertADtoBS(currentAdDate) : today;
+    const [year, month, day] = convertedDate.split('-').map(Number);
+    const initialDate = year >= 2080 && year <= 2090 && calendar.isValidDate(year, month, day)
+      ? convertedDate
+      : today;
+
+    calendar.UI.createCalendar(input, {
+      initialDate,
+      inputElement: input,
+      onSelect: (bsDate) => {
+        const adDate = calendar.convertBStoAD(bsDate);
+        if (!adDate) {
+          setError(t('छानिएको नेपाली मिति रूपान्तरण गर्न सकिएन।', 'The selected Nepali date could not be converted.'));
+          return;
+        }
+        setFilters((current) => ({ ...current, [filter]: adDate }));
+        setError('');
+      },
+    });
+  };
 
   const officeTypesUnique = useMemo(() => {
     if (!master) return [];
@@ -384,23 +423,71 @@ export function DashboardView({ onOpenSubmission }: Props) {
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-600 mb-1">{t('मिति देखि (AD)', 'Date From')}</label>
-              <input
-                type="date"
-                value={filters.dateFrom}
-                onChange={(e) => setFilters((f) => ({ ...f, dateFrom: e.target.value }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-              />
+              <label className="block font-semibold text-slate-600 mb-1">{t('वि.सं. मिति देखि', 'From B.S. Date')}</label>
+              <div className="relative">
+                <input
+                  ref={dateFromInput}
+                  type="text"
+                  readOnly
+                  aria-haspopup="dialog"
+                  placeholder={t('नेपाली मिति छान्नुहोस्', 'Choose Nepali date')}
+                  value={formatFilterDate(filters.dateFrom)}
+                  onClick={() => openNepaliDatePicker(dateFromInput.current, filters.dateFrom, 'dateFrom')}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      openNepaliDatePicker(dateFromInput.current, filters.dateFrom, 'dateFrom');
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 pr-8 border border-slate-300 rounded bg-white cursor-pointer"
+                />
+                {filters.dateFrom ? (
+                  <button
+                    type="button"
+                    aria-label={t('मिति हटाउनुहोस्', 'Clear date')}
+                    onClick={() => setFilters((current) => ({ ...current, dateFrom: '' }))}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <CalendarDays className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                )}
+              </div>
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-600 mb-1">{t('मिति सम्म (AD)', 'Date To')}</label>
-              <input
-                type="date"
-                value={filters.dateTo}
-                onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-              />
+              <label className="block font-semibold text-slate-600 mb-1">{t('वि.सं. मिति सम्म', 'To B.S. Date')}</label>
+              <div className="relative">
+                <input
+                  ref={dateToInput}
+                  type="text"
+                  readOnly
+                  aria-haspopup="dialog"
+                  placeholder={t('नेपाली मिति छान्नुहोस्', 'Choose Nepali date')}
+                  value={formatFilterDate(filters.dateTo)}
+                  onClick={() => openNepaliDatePicker(dateToInput.current, filters.dateTo, 'dateTo')}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      openNepaliDatePicker(dateToInput.current, filters.dateTo, 'dateTo');
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 pr-8 border border-slate-300 rounded bg-white cursor-pointer"
+                />
+                {filters.dateTo ? (
+                  <button
+                    type="button"
+                    aria-label={t('मिति हटाउनुहोस्', 'Clear date')}
+                    onClick={() => setFilters((current) => ({ ...current, dateTo: '' }))}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <CalendarDays className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                )}
+              </div>
             </div>
           </div>
         )}

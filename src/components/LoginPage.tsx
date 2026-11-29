@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Mail, Eye, EyeOff, ArrowRight, KeyRound, ShieldCheck } from 'lucide-react';
+import { Lock, Mail, Eye, EyeOff, ArrowRight, KeyRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
 import { apiUrl } from '../utils/api.ts';
 import emblem from '../../emblem.webp';
 import nepalFlag from '../../nepal.gif';
+import homepage from '../../homepage.jpg';
 import NepaliDate from 'nepali-date-converter';
 
 export function LoginPage() {
@@ -148,7 +149,12 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F6F9] flex flex-col">
+    <div
+      className="min-h-screen bg-[#F4F6F9] bg-cover bg-center bg-fixed flex flex-col"
+      style={{
+        backgroundImage: `linear-gradient(rgba(244, 246, 249, 0.42), rgba(244, 246, 249, 0.42)), url(${homepage})`,
+      }}
+    >
       {/* Official Government Top Strip */}
       <div className="bg-[#0F294D] text-white border-b-4 border-[#B91C1C]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -182,7 +188,7 @@ export function LoginPage() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 lg:py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left: Official Directive Context & Quick Role Accounts */}
         <div className="lg:col-span-7 space-y-6">
-          <div className="bg-white border border-slate-200 rounded-lg p-6 sm:p-8">
+          <div className="bg-white/90 backdrop-blur-sm border border-slate-200 rounded-lg p-6 sm:p-8">
             <p className="text-xs font-semibold text-[#B91C1C] tracking-wide mb-2">
               {t('निर्णय मिति: २०८३/०४/२१ · एकीकृत डिजिटल अनुगमन पोर्टल', 'Decision Date: 2083/04/21 BS · Unified Digital Monitoring Portal')}
             </p>
@@ -219,11 +225,9 @@ export function LoginPage() {
 
         {/* Right: Login / Forgot / Reset Card */}
         <div className="lg:col-span-5">
-          <div className="bg-white border border-slate-200 rounded-lg p-6 sm:p-8 shadow-sm">
+          <div className="bg-white/90 backdrop-blur-sm border border-slate-200 rounded-lg p-6 sm:p-8 shadow-sm">
             <div className="flex items-center gap-2.5 mb-6 pb-4 border-b border-slate-100">
-              <div className="w-9 h-9 rounded-md bg-[#0F294D] text-white flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
+              <i className="fas fa-user-lock text-xl text-[#0F294D] shrink-0" aria-hidden="true" />
               <div>
                 <h3 className="text-lg font-bold text-[#0F294D]">
                   {mode === 'login'

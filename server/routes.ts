@@ -1563,8 +1563,7 @@ async function buildAnalytics(req: AuthRequest): Promise<DashboardAnalytics> {
   const dateFrom = String(req.query.dateFrom || '').trim();
   const dateTo = String(req.query.dateTo || '').trim();
 
-  // Default to active fiscal year (2083/84) and Q1 if no period specified on initial load?
-  // Wait: if caller specifies nothing, default to FY 2083/84 Q1 (period 5) OR respect explicit all-periods flag
+  // Default to the current fiscal year (2083/84, id 2) and Q1 when no period is specified.
   const effectiveFyIds = fyIds.length > 0 ? fyIds : [2];
   const effectiveQNums = qNums.length > 0 ? qNums : [1];
 

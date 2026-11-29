@@ -1,4 +1,5 @@
 import { GovtLevel, ImplementationIndicator, Province } from '../types/index.ts';
+import { nepalData } from '../../nepalData.js';
 
 export const PROVINCES: Province[] = [
   { id: 1, code: 'P1', name_np: 'कोशी प्रदेश', name_en: 'Koshi Province' },
@@ -178,23 +179,124 @@ export const OFFICIAL_INDICATORS: ImplementationIndicator[] = [
   },
 ];
 
+const ministryDetails = new Map<string, { id: number; code: string; name_en: string }>([
+  ['प्रधानमन्त्री तथा मन्त्रिपरिषद्को कार्यालय', { id: 1, code: 'OPMCM', name_en: 'Office of the Prime Minister and Council of Ministers' }],
+  ['गृह मन्त्रालय', { id: 2, code: 'MOHA', name_en: 'Ministry of Home Affairs' }],
+  ['अर्थ मन्त्रालय', { id: 3, code: 'MOF', name_en: 'Ministry of Finance' }],
+  ['भूमि व्यवस्था, सहकारी, सङ्घीय मामिला तथा सामान्य प्रशासन मन्त्रालय', { id: 4, code: 'MOFAGA', name_en: 'Ministry of Land Management, Cooperatives, Federal Affairs and General Administration' }],
+  ['परराष्ट्र मन्त्रालय', { id: 5, code: 'MOFA', name_en: 'Ministry of Foreign Affairs' }],
+  ['पूर्वाधार विकास मन्त्रालय', { id: 6, code: 'MOPIT', name_en: 'Ministry of Infrastructure Development' }],
+  ['स्वास्थ्य तथा खाद्य स्वच्छता मन्त्रालय', { id: 7, code: 'MOHP', name_en: 'Ministry of Health and Food Hygiene' }],
+  ['शिक्षा तथा खेलकुद मन्त्रालय', { id: 8, code: 'MOEST', name_en: 'Ministry of Education and Sports' }],
+  ['कृषि, वन तथा पर्यावरण मन्त्रालय', { id: 9, code: 'MOALD', name_en: 'Ministry of Agriculture, Forests and Environment' }],
+  ['उद्योग, वाणिज्य तथा आपूर्ति मन्त्रालय', { id: 10, code: 'MOICS', name_en: 'Ministry of Industry, Commerce and Supplies' }],
+  ['ऊर्जा, जलस्रोत तथा सिंचाइ मन्त्रालय', { id: 11, code: 'MOEWRI', name_en: 'Ministry of Energy, Water Resources and Irrigation' }],
+  ['कानून, न्याय तथा संसदीय मामिला मन्त्रालय', { id: 12, code: 'MOLJPA', name_en: 'Ministry of Law, Justice and Parliamentary Affairs' }],
+]);
+
+const provinceNames = new Set(Object.values(nepalData.PROVINCE));
+
 export const MINISTRIES_SEED: Array<{
   id: number;
   code: string;
   name_np: string;
   name_en: string;
   govt_level: GovtLevel;
-}> = [
-  { id: 1, code: 'OPMCM', name_np: 'प्रधानमन्त्री तथा मन्त्रिपरिषद्को कार्यालय', name_en: 'Office of the Prime Minister and Council of Ministers', govt_level: 'federal' },
-  { id: 2, code: 'MOHA', name_np: 'गृह मन्त्रालय', name_en: 'Ministry of Home Affairs', govt_level: 'federal' },
-  { id: 3, code: 'MOF', name_np: 'अर्थ मन्त्रालय', name_en: 'Ministry of Finance', govt_level: 'federal' },
-  { id: 4, code: 'MOFAGA', name_np: 'सङ्घीय मामिला तथा सामान्य प्रशासन मन्त्रालय', name_en: 'Ministry of Federal Affairs and General Administration', govt_level: 'local' },
-  { id: 5, code: 'MOLCPA', name_np: 'भूमि व्यवस्था, सहकारी तथा गरिबी निवारण मन्त्रालय', name_en: 'Ministry of Land Management, Cooperatives and Poverty Alleviation', govt_level: 'federal' },
-  { id: 6, code: 'MOPIT', name_np: 'भौतिक पूर्वाधार तथा यातायात मन्त्रालय', name_en: 'Ministry of Physical Infrastructure and Transport', govt_level: 'provincial' },
-  { id: 7, code: 'MOHP', name_np: 'स्वास्थ्य तथा जनसङ्ख्या मन्त्रालय', name_en: 'Ministry of Health and Population', govt_level: 'federal' },
-  { id: 8, code: 'MOEST', name_np: 'शिक्षा, विज्ञान तथा प्रविधि मन्त्रालय', name_en: 'Ministry of Education, Science and Technology', govt_level: 'federal' },
-  { id: 9, code: 'MOALD', name_np: 'कृषि तथा पशुपन्छी विकास मन्त्रालय', name_en: 'Ministry of Agriculture and Livestock Development', govt_level: 'provincial' },
-  { id: 10, code: 'MOICS', name_np: 'उद्योग, वाणिज्य तथा आपूर्ति मन्त्रालय', name_en: 'Ministry of Industry, Commerce and Supplies', govt_level: 'federal' },
-  { id: 11, code: 'MOEWRI', name_np: 'ऊर्जा, जलस्रोत तथा सिँचाइ मन्त्रालय', name_en: 'Ministry of Energy, Water Resources and Irrigation', govt_level: 'federal' },
-  { id: 12, code: 'MOLJPA', name_np: 'कानून, न्याय तथा संसदीय मामिला मन्त्रालय', name_en: 'Ministry of Law, Justice and Parliamentary Affairs', govt_level: 'federal' },
-];
+}> = nepalData.MINISTRIES.map((name_np, index) => {
+  const knownMinistry = ministryDetails.get(name_np);
+  const id = knownMinistry?.id ?? 100 + index;
+
+  return {
+    id,
+    code: knownMinistry?.code ?? `NEPAL_${id}`,
+    name_np,
+    name_en: knownMinistry?.name_en ?? name_np,
+    govt_level: provinceNames.has(name_np) ? 'provincial' : 'federal',
+  };
+});
+
+export interface LocalLevelSeed {
+  id: number;
+  district_id: number;
+  type_np: string;
+  name_np: string;
+  name_en: string;
+}
+
+const normalizeName = (value: string) => value.normalize('NFC').replace(/\s+/g, ' ').trim();
+
+const districtAliases = new Map<string, string>([
+  ['बाग्लुङ', 'बागलुङ'],
+  ['सिरहा', 'सिराहा'],
+  ['नवलपरासी (बर्दघाट सुस्ता पूर्व)', 'नवलपुर (बर्दघाट सुस्ता पूर्व)'],
+  ['नवलपरासी (बर्दघाट सुस्ता पश्चिम)', 'परासी (बर्दघाट सुस्ता पश्चिम)'],
+  ['रुकुम पूर्व', 'पूर्वी रुकुम'],
+  ['डडेल्धुरा', 'डडेलधुरा'],
+]);
+
+const districtIdByName = new Map(DISTRICTS_77.map((district) => [normalizeName(district.name_np), district.id]));
+
+const legacyLocalLevelIds = new Map<string, number>([
+  ['27:काठमाडौं', 1],
+  ['29:ललितपुर', 2],
+  ['23:भक्तपुर', 3],
+  ['38:पोखरा लेखनाथ', 4],
+  ['6:विराटनगर', 5],
+  ['18:वीरगन्ज', 6],
+  ['24:भरतपुर', 7],
+  ['16:जनकपुरधाम', 8],
+  ['58:बुटवल', 9],
+  ['48:नेपालगन्ज', 10],
+  ['76:धनगढी', 11],
+  ['67:वीरेन्द्रनगर', 12],
+  ['74:महाकाली', 13],
+  ['74:ब्यास', 14],
+  ['4:भद्रपुर', 15],
+  ['11:इटहरी', 16],
+  ['30:हेटौंडा', 17],
+  ['50:घोराही', 18],
+  ['63:चन्दननाथ', 19],
+  ['41:घरापझोङ', 20],
+  ['77:भीमदत्त', 21],
+  ['15:कलैया', 22],
+  ['37:गोरखा', 23],
+  ['61:सिमकोट', 24],
+]);
+
+const localNameAliases = new Map<string, string>([
+  ['38:पोखरा', '38:पोखरा लेखनाथ'],
+  ['18:वीरगञ्ज', '18:वीरगन्ज'],
+  ['48:नेपालगञ्ज', '48:नेपालगन्ज'],
+  ['41:घरपझोङ', '41:घरापझोङ'],
+]);
+
+export function getLocalLevelKey(districtId: number, name: string): string {
+  const baseName = normalizeName(name).replace(/(?:महानगरपालिका|उपमहानगरपालिका|नगरपालिका|गाउँपालिका)$/, '').trim();
+  const key = `${districtId}:${baseName}`;
+  return localNameAliases.get(key) ?? key;
+}
+
+let nextLocalLevelId = 25;
+
+export const LOCAL_LEVELS_SEED: LocalLevelSeed[] = Object.values(nepalData.MUNICIPALITIES).flatMap(
+  (districts) =>
+    Object.entries(districts).flatMap(([districtName, localLevels]) => {
+      const canonicalDistrictName = districtAliases.get(normalizeName(districtName)) ?? normalizeName(districtName);
+      const districtId = districtIdByName.get(canonicalDistrictName);
+      if (districtId === undefined) {
+        throw new Error(`Unknown district in nepalData.js: ${districtName}`);
+      }
+
+      return localLevels.map((name_np) => {
+        const key = getLocalLevelKey(districtId, name_np);
+        const id = legacyLocalLevelIds.get(key) ?? nextLocalLevelId++;
+        return {
+          id,
+          district_id: districtId,
+          type_np: 'स्थानीय तह',
+          name_np,
+          name_en: name_np,
+        };
+      });
+    })
+);
