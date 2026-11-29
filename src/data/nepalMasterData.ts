@@ -215,6 +215,112 @@ export const MINISTRIES_SEED: Array<{
   };
 });
 
+const departmentNamesByMinistry: Record<string, Array<{ name_np: string; name_en: string }>> = {
+  'प्रधानमन्त्री तथा मन्त्रिपरिषद्को कार्यालय': [
+    { name_np: 'राष्ट्रिय अनुसन्धान विभाग', name_en: 'National Investigation Department' },
+    { name_np: 'सम्पत्ति शुद्धीकरण अनुसन्धान विभाग', name_en: 'Department of Money Laundering Investigation' },
+    { name_np: 'नेपाल ट्रष्टको कार्यालय', name_en: 'Office of the Nepal Trust' },
+    { name_np: 'सार्वजनिक खरिद अनुगमन कार्यालय', name_en: 'Public Procurement Monitoring Office' },
+  ],
+  'अर्थ मन्त्रालय': [
+    { name_np: 'महालेखा नियन्त्रक कार्यालय', name_en: 'Financial Comptroller General Office' },
+    { name_np: 'भन्सार विभाग', name_en: 'Department of Customs' },
+    { name_np: 'आन्तरिक राजस्व विभाग', name_en: 'Inland Revenue Department' },
+    { name_np: 'सार्वजनिक वित्त व्यवस्थापन तालिम केन्द्र', name_en: 'Public Financial Management Training Center' },
+    { name_np: 'सार्वजनिक ऋण व्यवस्थापन कार्यालय', name_en: 'Public Debt Management Office' },
+  ],
+  'उद्योग, वाणिज्य तथा आपूर्ति मन्त्रालय': [
+    { name_np: 'उद्योग विभाग', name_en: 'Department of Industry' },
+    { name_np: 'वाणिज्य, आपूर्ति तथा उपभोक्ता संरक्षण विभाग', name_en: 'Department of Commerce, Supplies and Consumer Protection' },
+    { name_np: 'नेपाल गुणस्तर तथा नापतौल विभाग', name_en: 'Nepal Bureau of Standards and Metrology' },
+    { name_np: 'खानी तथा भूगर्भ विभाग', name_en: 'Department of Mines and Geology' },
+    { name_np: 'नेपाल प्रत्यायन केन्द्र', name_en: 'Nepal Accreditation Centre' },
+  ],
+  'ऊर्जा, जलस्रोत तथा सिंचाइ मन्त्रालय': [
+    { name_np: 'विद्युत विकास विभाग', name_en: 'Department of Electricity Development' },
+    { name_np: 'जलस्रोत तथा सिँचाइ विभाग', name_en: 'Department of Water Resources and Irrigation' },
+    { name_np: 'जल तथा मौसम विज्ञान विभाग', name_en: 'Department of Hydrology and Meteorology' },
+  ],
+  'कानून, न्याय तथा संसदीय मामिला मन्त्रालय': [
+    { name_np: 'नेपाल कानून आयोग', name_en: 'Nepal Law Commission' },
+    { name_np: 'न्याय सेवा तालिम केन्द्र', name_en: 'Judicial Service Training Center' },
+  ],
+  'कृषि, वन तथा पर्यावरण मन्त्रालय': [
+    { name_np: 'कृषि विभाग', name_en: 'Department of Agriculture' },
+    { name_np: 'पशु सेवा विभाग', name_en: 'Department of Livestock Services' },
+    { name_np: 'वन विभाग', name_en: 'Department of Forests and Soil Conservation' },
+    { name_np: 'राष्ट्रिय निकुञ्ज तथा वन्यजन्तु संरक्षण विभाग', name_en: 'Department of National Parks and Wildlife Conservation' },
+    { name_np: 'वनस्पति विभाग', name_en: 'Department of Plant Resources' },
+    { name_np: 'वन तथा भू-संरक्षण विभाग', name_en: 'Department of Forests and Soil Conservation' },
+    { name_np: 'वातावरण विभाग', name_en: 'Department of Environment' },
+  ],
+  'गृह मन्त्रालय': [
+    { name_np: 'अध्यागमन विभाग', name_en: 'Department of Immigration' },
+    { name_np: 'राष्ट्रिय परिचयपत्र तथा पञ्जीकरण विभाग', name_en: 'Department of National ID and Civil Registration' },
+    { name_np: 'कारागार व्यवस्थापन विभाग', name_en: 'Department of Prison Management' },
+    { name_np: 'कसूरजन्य सम्पत्ति व्यवस्थापन विभाग', name_en: 'Department of Criminal Property Management' },
+  ],
+  'परराष्ट्र मन्त्रालय': [
+    { name_np: 'राहदानी विभाग', name_en: 'Department of Passports' },
+    { name_np: 'कन्सुलर सेवा विभाग', name_en: 'Department of Consular Services' },
+  ],
+  'पूर्वाधार विकास मन्त्रालय': [
+    { name_np: 'सडक विभाग', name_en: 'Department of Roads' },
+    { name_np: 'रेल विभाग', name_en: 'Department of Railways' },
+    { name_np: 'यातायात व्यवस्था विभाग', name_en: 'Department of Transport Management' },
+    { name_np: 'शहरी विकास तथा भवन निर्माण विभाग', name_en: 'Department of Urban Development and Building Construction' },
+    { name_np: 'स्थानीय पूर्वाधार विकास विभाग', name_en: 'Department of Local Infrastructure Development' },
+    { name_np: 'खानेपानी तथा ढल व्यवस्थापन विभाग', name_en: 'Department of Water Supply and Sewerage Management' },
+  ],
+  'भूमि व्यवस्था, सहकारी, सङ्घीय मामिला तथा सामान्य प्रशासन मन्त्रालय': [
+    { name_np: 'नापी विभाग', name_en: 'Department of Survey' },
+    { name_np: 'भूमि व्यवस्थापन तथा अभिलेख विभाग', name_en: 'Department of Land Management and Archive' },
+    { name_np: 'सहकारी विभाग', name_en: 'Department of Cooperatives' },
+    { name_np: 'राष्ट्रिय किताबखाना', name_en: 'National Civil Personnel Records Office' },
+  ],
+  'महिला, बालबालिका, लैङ्गिक तथा यौनिक अल्पसङ्ख्यक र सामाजिक सुरक्षा मन्त्रालय': [
+    { name_np: 'महिला तथा बालबालिका विभाग', name_en: 'Department of Women and Children' },
+  ],
+  'युवा, श्रम तथा रोजगार मन्त्रालय': [
+    { name_np: 'श्रम तथा व्यवसायजन्य सुरक्षा विभाग', name_en: 'Department of Labour and Occupational Safety' },
+    { name_np: 'वैदेशिक रोजगार विभाग', name_en: 'Department of Foreign Employment' },
+    { name_np: 'राष्ट्रिय व्यावसायिक प्रशिक्षण प्रतिष्ठान', name_en: 'National Vocational Training Institute' },
+  ],
+  'शिक्षा तथा खेलकुद मन्त्रालय': [
+    { name_np: 'शिक्षा तथा मानव स्रोत विकास केन्द्र', name_en: 'Center for Education and Human Resource Development' },
+    { name_np: 'पाठ्यक्रम विकास केन्द्र', name_en: 'Curriculum Development Center' },
+    { name_np: 'राष्ट्रिय परीक्षा बोर्ड', name_en: 'National Examination Board' },
+    { name_np: 'शिक्षा विभाग', name_en: 'Department of Education' },
+  ],
+  'सूचना तथा सञ्चार मन्त्रालय': [
+    { name_np: 'सूचना तथा प्रसारण विभाग', name_en: 'Department of Information and Broadcasting' },
+    { name_np: 'हुलाक सेवा विभाग', name_en: 'Department of Postal Services' },
+    { name_np: 'सूचना प्रविधि विभाग', name_en: 'Department of Information Technology' },
+  ],
+  'संस्कृति, पर्यटन तथा नागरिक उड्डयन मन्त्रालय': [
+    { name_np: 'पुरातत्त्व विभाग', name_en: 'Department of Archaeology' },
+    { name_np: 'पर्यटन विभाग', name_en: 'Department of Tourism' },
+  ],
+  'स्वास्थ्य तथा खाद्य स्वच्छता मन्त्रालय': [
+    { name_np: 'स्वास्थ्य सेवा विभाग', name_en: 'Department of Health Services' },
+    { name_np: 'औषधि व्यवस्था विभाग', name_en: 'Department of Drug Administration' },
+    { name_np: 'आयुर्वेद तथा वैकल्पिक चिकित्सा विभाग', name_en: 'Department of Ayurveda and Alternative Medicine' },
+    { name_np: 'खाद्य प्रविधि तथा गुण नियन्त्रण विभाग', name_en: 'Department of Food Technology and Quality Control' },
+  ],
+};
+
+export const DEPARTMENTS_SEED = Object.entries(departmentNamesByMinistry).flatMap(([ministryName, departments], index) => {
+  const ministry = MINISTRIES_SEED.find(({ name_np }) => name_np === ministryName);
+  if (!ministry) {
+    throw new Error(`Department seed references unknown ministry: ${ministryName}`);
+  }
+  return departments.map((department, departmentIndex) => ({
+    id: 1000 + index * 100 + departmentIndex,
+    ministry_id: ministry.id,
+    ...department,
+  }));
+});
+
 export interface LocalLevelSeed {
   id: number;
   district_id: number;

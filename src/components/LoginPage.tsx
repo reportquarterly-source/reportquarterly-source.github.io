@@ -3,10 +3,47 @@ import { Lock, Mail, Eye, EyeOff, ArrowRight, KeyRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
 import { apiUrl } from '../utils/api.ts';
+import type { Department, District, GovtLevel, LocalLevel, Ministry, Province } from '../types/index.ts';
 import emblem from '../../emblem.webp';
 import nepalFlag from '../../nepal.gif';
 import homepage from '../../homepage.jpg';
 import NepaliDate from 'nepali-date-converter';
+
+interface SignupFormData {
+  username: string;
+  email: string;
+  full_name_np: string;
+  phone: string;
+  govt_level: GovtLevel | '';
+  ministry_id: string;
+  department_id: string;
+  province_id: string;
+  district_id: string;
+  local_level_id: string;
+  office_name: string;
+}
+
+interface RegistrationOptions {
+  ministries: Ministry[];
+  departments: Department[];
+  provinces: Province[];
+  districts: District[];
+  local_levels: LocalLevel[];
+}
+
+const emptySignupForm = (): SignupFormData => ({
+  username: '',
+  email: '',
+  full_name_np: '',
+  phone: '',
+  govt_level: '',
+  ministry_id: '',
+  department_id: '',
+  province_id: '',
+  district_id: '',
+  local_level_id: '',
+  office_name: '',
+});
 
 export function LoginPage() {
   const { login, changePassword, loading, user } = useAuth();
@@ -27,14 +64,9 @@ export function LoginPage() {
   const [newPassword, setNewPassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [signup, setSignup] = useState({
-    username: '',
-    email: '',
-    full_name_np: '',
-    phone: '',
-    office_id: '',
-  });
-  const [offices, setOffices] = useState<Array<{ id: number; office_code: string; name_np: string }>>([]);
+  const [signup, setSignup] = useState<SignupFormData>(emptySignupForm);
+  const [registrationOptions, setRegistrationOptions] = useState<RegistrationOptions | null>(null);
+  const [signupOptionsLoading, setSignupOptionsLoading] = useState(false);
   const [signupLoading, setSignupLoading] = useState(false);
 
   const currentNepaliDate = new NepaliDate(new Date());
@@ -49,15 +81,25 @@ export function LoginPage() {
   }, [user?.must_change_password]);
 
   useEffect(() => {
-    if (mode !== 'signup' || offices.length > 0) return;
-    fetch(apiUrl('/api/public/offices'))
+    if (mode !== 'signup' || registrationOptions) return;
+    let active = true;
+    setSignupOptionsLoading(true);
+    fetch(apiUrl('/api/public/registration-options'))
       .then(async (res) => {
         const data = await res.json();
-        if (!res.ok) throw new Error(data?.error || 'कार्यालय सूची लोड गर्न सकिएन।');
-        setOffices(data.offices);
+        if (!res.ok) throw new Error(data?.error || 'दर्ता विकल्पहरू लोड गर्न सकिएन।');
+        if (active) setRegistrationOptions(data);
       })
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'कार्यालय सूची लोड गर्न सकिएन।'));
-  }, [mode, offices.length]);
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : 'दर्ता विकल्पहरू लोड गर्न सकिएन।');
+      })
+      .finally(() => {
+        if (active) setSignupOptionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode, registrationOptions]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,12 +121,19 @@ export function LoginPage() {
       const res = await fetch(apiUrl('/api/auth/signup'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...signup, office_id: Number(signup.office_id) }),
+        body: JSON.stringify({
+          ...signup,
+          ministry_id: signup.ministry_id ? Number(signup.ministry_id) : null,
+          department_id: signup.department_id ? Number(signup.department_id) : null,
+          province_id: Number(signup.province_id),
+          district_id: Number(signup.district_id),
+          local_level_id: Number(signup.local_level_id),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'दर्ता अनुरोध पठाउन सकिएन।');
       setInfoMsg(data.message);
-      setSignup({ username: '', email: '', full_name_np: '', phone: '', office_id: '' });
+      setSignup(emptySignupForm());
       setMode('login');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'दर्ता अनुरोध पठाउन सकिएन।');
@@ -147,6 +196,14 @@ export function LoginPage() {
       setError(err instanceof Error ? err.message : 'Error');
     }
   };
+
+  const ministries = registrationOptions?.ministries.filter((ministry) => ministry.govt_level === signup.govt_level) ?? [];
+  const departments =
+    registrationOptions?.departments.filter((department) => department.ministry_id === Number(signup.ministry_id)) ?? [];
+  const districts =
+    registrationOptions?.districts.filter((district) => district.province_id === Number(signup.province_id)) ?? [];
+  const localLevels =
+    registrationOptions?.local_levels.filter((localLevel) => localLevel.district_id === Number(signup.district_id)) ?? [];
 
   return (
     <div
@@ -346,66 +403,177 @@ export function LoginPage() {
 
             {mode === 'signup' && (
               <form onSubmit={handleSignup} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('प्रयोगकर्ता नाम', 'Username')}</label>
-                  <input
-                    value={signup.username}
-                    onChange={(e) => setSignup({ ...signup, username: e.target.value })}
-                    required
-                    minLength={3}
-                    maxLength={32}
-                    pattern="[A-Za-z0-9._-]+"
-                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md"
-                    autoComplete="username"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('प्रयोगकर्ता नाम', 'Username')}</label>
+                    <input
+                      value={signup.username}
+                      onChange={(e) => setSignup({ ...signup, username: e.target.value })}
+                      required
+                      minLength={3}
+                      maxLength={32}
+                      pattern={"[A-Za-z0-9._\\x2d]+"}
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md"
+                      autoComplete="username"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('इमेल', 'Email')}</label>
+                    <input
+                      type="email"
+                      value={signup.email}
+                      onChange={(e) => setSignup({ ...signup, email: e.target.value })}
+                      required
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md"
+                      autoComplete="email"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('पूरा नाम', 'Full name')}</label>
+                    <input
+                      value={signup.full_name_np}
+                      onChange={(e) => setSignup({ ...signup, full_name_np: e.target.value })}
+                      required
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md"
+                      autoComplete="name"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('फोन (ऐच्छिक)', 'Phone (optional)')}</label>
+                    <input
+                      type="tel"
+                      value={signup.phone}
+                      onChange={(e) => setSignup({ ...signup, phone: e.target.value })}
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md"
+                      autoComplete="tel"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('इमेल', 'Email')}</label>
-                  <input
-                    type="email"
-                    value={signup.email}
-                    onChange={(e) => setSignup({ ...signup, email: e.target.value })}
-                    required
-                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md"
-                    autoComplete="email"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('पूरा नाम', 'Full name')}</label>
-                  <input
-                    value={signup.full_name_np}
-                    onChange={(e) => setSignup({ ...signup, full_name_np: e.target.value })}
-                    required
-                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md"
-                    autoComplete="name"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('सम्बन्धित सरकारी कार्यालय', 'Government office')}</label>
-                  <select
-                    value={signup.office_id}
-                    onChange={(e) => setSignup({ ...signup, office_id: e.target.value })}
-                    required
-                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md bg-white"
-                  >
-                    <option value="">{t('कार्यालय छान्नुहोस्', 'Select an office')}</option>
-                    {offices.map((office) => (
-                      <option key={office.id} value={office.id}>
-                        {office.name_np}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('सरकारको तह', 'Government level')}</label>
+                    <select
+                      value={signup.govt_level}
+                      onChange={(e) =>
+                        setSignup({
+                          ...signup,
+                          govt_level: e.target.value as SignupFormData['govt_level'],
+                          ministry_id: '',
+                          department_id: '',
+                        })
+                      }
+                      required
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md bg-white"
+                    >
+                      <option value="">{t('सरकारको तह छान्नुहोस्', 'Select government level')}</option>
+                      <option value="federal">{t('संघीय सरकार', 'Federal Government')}</option>
+                      <option value="provincial">{t('प्रदेश सरकार', 'Provincial Government')}</option>
+                      <option value="local">{t('स्थानीय तह', 'Local Government')}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('मन्त्रालय', 'Ministry')}</label>
+                    <select
+                      value={signup.ministry_id}
+                      onChange={(e) => setSignup({ ...signup, ministry_id: e.target.value, department_id: '' })}
+                      required={signup.govt_level !== 'local'}
+                      disabled={!signup.govt_level || (signup.govt_level !== 'local' && ministries.length === 0)}
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100"
+                    >
+                      <option value="">
+                        {signup.govt_level === 'local'
+                          ? t('स्थानीय तहमा लागू हुँदैन', 'Not applicable to local government')
+                          : t('मन्त्रालय छान्नुहोस्', 'Select ministry')}
                       </option>
-                    ))}
-                  </select>
+                      {ministries.map((ministry) => (
+                        <option key={ministry.id} value={ministry.id}>
+                          {ministry.name_np}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('विभाग/निकाय', 'Department / Agency')}</label>
+                    <select
+                      value={signup.department_id}
+                      onChange={(e) => setSignup({ ...signup, department_id: e.target.value })}
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100"
+                    >
+                      <option value="">{t('लागू हुँदैन / उपलब्ध छैन', 'Not applicable / not listed')}</option>
+                      {departments.map((department) => (
+                        <option key={department.id} value={department.id}>
+                          {department.name_np}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('प्रदेश', 'Province')}</label>
+                    <select
+                      value={signup.province_id}
+                      onChange={(e) => setSignup({ ...signup, province_id: e.target.value, district_id: '', local_level_id: '' })}
+                      required
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md bg-white"
+                    >
+                      <option value="">{t('प्रदेश छान्नुहोस्', 'Select province')}</option>
+                      {registrationOptions?.provinces.map((province) => (
+                        <option key={province.id} value={province.id}>
+                          {province.name_np}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('जिल्ला', 'District')}</label>
+                    <select
+                      value={signup.district_id}
+                      onChange={(e) => setSignup({ ...signup, district_id: e.target.value, local_level_id: '' })}
+                      required
+                      disabled={!signup.province_id}
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100"
+                    >
+                      <option value="">{t('पहिले प्रदेश छान्नुहोस्', 'Select a province first')}</option>
+                      {districts.map((district) => (
+                        <option key={district.id} value={district.id}>
+                          {district.name_np}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('स्थानीय तह', 'Local level')}</label>
+                    <select
+                      value={signup.local_level_id}
+                      onChange={(e) => setSignup({ ...signup, local_level_id: e.target.value })}
+                      required
+                      disabled={!signup.district_id}
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100"
+                    >
+                      <option value="">{t('पहिले जिल्ला छान्नुहोस्', 'Select a district first')}</option>
+                      {localLevels.map((localLevel) => (
+                        <option key={localLevel.id} value={localLevel.id}>
+                          {localLevel.name_np}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      {t('सम्बन्धित सरकारी कार्यालय', 'Government office')}
+                    </label>
+                    <input
+                      value={signup.office_name}
+                      onChange={(e) => setSignup({ ...signup, office_name: e.target.value })}
+                      required
+                      minLength={2}
+                      maxLength={200}
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md"
+                      placeholder={t('कार्यालयको नाम लेख्नुहोस्', 'Enter the government office name')}
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t('फोन (ऐच्छिक)', 'Phone (optional)')}</label>
-                  <input
-                    type="tel"
-                    value={signup.phone}
-                    onChange={(e) => setSignup({ ...signup, phone: e.target.value })}
-                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-md"
-                    autoComplete="tel"
-                  />
-                </div>
+
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
@@ -420,10 +588,14 @@ export function LoginPage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={signupLoading || offices.length === 0}
+                    disabled={signupLoading || signupOptionsLoading || !registrationOptions}
                     className="flex-1 py-2.5 px-4 bg-[#0F294D] text-white text-sm font-semibold rounded-md hover:bg-[#173a6b] disabled:opacity-60"
                   >
-                    {signupLoading ? t('पठाउँदैछ...', 'Submitting...') : t('स्वीकृतिका लागि पठाउनुहोस्', 'Request approval')}
+                    {signupLoading
+                      ? t('पठाउँदैछ...', 'Submitting...')
+                      : signupOptionsLoading
+                        ? t('विकल्पहरू लोड हुँदैछन्...', 'Loading options...')
+                        : t('स्वीकृतिका लागि पठाउनुहोस्', 'Request approval')}
                   </button>
                 </div>
               </form>

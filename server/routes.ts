@@ -15,8 +15,10 @@ import {
   verifyPassword,
   writeAuditLog,
 } from './auth.ts';
+import { DEPARTMENTS_SEED } from '../src/data/nepalMasterData.ts';
 import {
   DashboardAnalytics,
+  GovtLevel,
   IndicatorResponse,
   ServiceDetail,
   SubmissionFull,
@@ -32,6 +34,9 @@ function isUniqueConstraintError(error: unknown): boolean {
 }
 
 export const apiRouter = Router();
+const curatedDepartmentKeys = new Set(
+  DEPARTMENTS_SEED.map(({ ministry_id, name_np }) => `${ministry_id}:${name_np}`)
+);
 
 const asyncSafe = (handler: RequestHandler): RequestHandler => (req, res, next) => {
   try {
@@ -69,6 +74,23 @@ apiRouter.get('/public/offices', async (_req, res) => {
     .prepare('SELECT id, office_code, name_np FROM government_offices WHERE is_active = 1 ORDER BY name_np')
     .all();
   res.json({ offices });
+});
+
+apiRouter.get('/public/registration-options', async (_req, res) => {
+  const [ministries, allDepartments, provinces, districts, local_levels] = await Promise.all([
+    db.prepare('SELECT id, name_np, name_en, govt_level FROM ministries ORDER BY govt_level, name_np').all(),
+    db.prepare('SELECT id, ministry_id, name_np, name_en FROM departments ORDER BY ministry_id, name_np').all(),
+    db.prepare('SELECT id, code, name_np, name_en FROM provinces ORDER BY id').all(),
+    db.prepare('SELECT id, province_id, geo_key, name_np, name_en FROM districts ORDER BY province_id, name_np').all(),
+    db.prepare('SELECT id, district_id, type_np, name_np, name_en FROM local_levels ORDER BY district_id, name_np').all(),
+  ]);
+  const departments = allDepartments.filter(
+    (department) =>
+      typeof department.ministry_id === 'number' &&
+      typeof department.name_np === 'string' &&
+      curatedDepartmentKeys.has(`${department.ministry_id}:${department.name_np}`)
+  );
+  res.json({ ministries, departments, provinces, districts, local_levels });
 });
 
 // ========================
@@ -109,38 +131,170 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
 });
 
 apiRouter.post('/auth/signup', async (req: Request, res: Response) => {
-  const { username, email, full_name_np, full_name_en, phone, office_id } = req.body || {};
+  const {
+    username,
+    email,
+    full_name_np,
+    full_name_en,
+    phone,
+    govt_level,
+    ministry_id,
+    department_id,
+    province_id,
+    district_id,
+    local_level_id,
+    office_name,
+  } = req.body || {};
   const cleanUsername = typeof username === 'string' ? username.trim() : '';
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   const cleanName = typeof full_name_np === 'string' ? full_name_np.trim() : '';
-  const officeId = Number(office_id);
+  const cleanOfficeName = typeof office_name === 'string' ? office_name.trim() : '';
+  const parseOptionalId = (value: unknown): number | null => {
+    if (value === null || value === undefined || value === '') return null;
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : Number.NaN;
+  };
+  const ministryId = parseOptionalId(ministry_id);
+  const departmentId = parseOptionalId(department_id);
+  const provinceId = parseOptionalId(province_id);
+  const districtId = parseOptionalId(district_id);
+  const localLevelId = parseOptionalId(local_level_id);
+  const govtLevel = typeof govt_level === 'string' ? govt_level : '';
+  const validGovtLevels: GovtLevel[] = ['federal', 'provincial', 'local'];
 
   if (
     !/^[a-zA-Z0-9._-]{3,32}$/.test(cleanUsername) ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ||
     !cleanName ||
-    !Number.isInteger(officeId) ||
-    officeId < 1
+    cleanOfficeName.length < 2 ||
+    cleanOfficeName.length > 200 ||
+    !validGovtLevels.includes(govtLevel as GovtLevel) ||
+    (govtLevel !== 'local' && ministryId === null) ||
+    Number.isNaN(ministryId) ||
+    Number.isNaN(departmentId) ||
+    !Number.isInteger(provinceId) ||
+    !Number.isInteger(districtId) ||
+    !Number.isInteger(localLevelId)
   ) {
-    return res.status(400).json({ error: 'प्रयोगकर्ता नाम, मान्य इमेल, पूरा नाम र कार्यालय आवश्यक छन्।' });
+    return res.status(400).json({ error: 'प्रयोगकर्ता विवरण, सरकारको तह, कार्यालयको नाम र मान्य स्थान विवरण आवश्यक छन्।' });
   }
 
-  const office = await db.prepare('SELECT id FROM government_offices WHERE id = ? AND is_active = 1').get(officeId) as
-    | { id: number }
+  const ministry = ministryId === null
+    ? undefined
+    : await db.prepare('SELECT id, govt_level FROM ministries WHERE id = ?').get(ministryId) as
+      | { id: number; govt_level: GovtLevel }
+      | undefined;
+  const department = departmentId === null
+    ? undefined
+    : await db.prepare('SELECT id, ministry_id, name_np FROM departments WHERE id = ?').get(departmentId) as
+      | { id: number; ministry_id: number; name_np: string }
+      | undefined;
+  const province = await db.prepare('SELECT id, name_np, name_en FROM provinces WHERE id = ?').get(provinceId) as
+    | { id: number; name_np: string; name_en: string }
     | undefined;
+  const district = await db.prepare('SELECT id, province_id, name_np, name_en FROM districts WHERE id = ?').get(districtId) as
+    | { id: number; province_id: number; name_np: string; name_en: string }
+    | undefined;
+  const localLevel = await db.prepare('SELECT id, district_id, name_np, name_en FROM local_levels WHERE id = ?').get(localLevelId) as
+    | { id: number; district_id: number; name_np: string; name_en: string }
+    | undefined;
+
+  if (
+    (ministryId !== null && (!ministry || ministry.govt_level !== govtLevel)) ||
+    (departmentId !== null &&
+      (!department ||
+        department.ministry_id !== ministryId ||
+        !curatedDepartmentKeys.has(`${department.ministry_id}:${department.name_np}`))) ||
+    !province ||
+    !district ||
+    district.province_id !== provinceId ||
+    !localLevel ||
+    localLevel.district_id !== districtId
+  ) {
+    return res.status(400).json({ error: 'छनोट गरिएको मन्त्रालय वा स्थान विवरण मिलेन।' });
+  }
+
+  const existingOffice = await db
+    .prepare(
+      `SELECT id FROM government_offices
+       WHERE is_active = 1
+         AND LOWER(TRIM(name_np)) = LOWER(?)
+         AND govt_level = ?
+         AND COALESCE(ministry_id, 0) = ?
+         AND COALESCE(department_id, 0) = ?
+         AND province_id = ?
+         AND district_id = ?
+         AND COALESCE(local_level_id, 0) = ?
+       LIMIT 1`
+    )
+    .get(
+      cleanOfficeName,
+      govtLevel,
+      ministryId ?? 0,
+      departmentId ?? 0,
+      provinceId,
+      districtId,
+      localLevelId
+    ) as { id: number } | undefined;
   const officeRole = await db.prepare("SELECT id FROM roles WHERE code = 'office_user'").get() as { id: number } | undefined;
-  if (!office || !officeRole) {
-    return res.status(400).json({ error: 'छनोट गरिएको कार्यालय मान्य छैन।' });
+  if (!officeRole) {
+    return res.status(500).json({ error: 'प्रयोगकर्ता भूमिका सेटअप गरिएको छैन।' });
   }
 
   await db.exec('BEGIN IMMEDIATE');
   try {
+    let officeId = existingOffice ? Number(existingOffice.id) : 0;
+    if (!officeId) {
+      const govtLevelNp: Record<GovtLevel, string> = {
+        federal: 'संघीय सरकार',
+        provincial: 'प्रदेश सरकार',
+        local: 'स्थानीय तह',
+      };
+      const govtLevelEn: Record<GovtLevel, string> = {
+        federal: 'Federal Government',
+        provincial: 'Provincial Government',
+        local: 'Local Government',
+      };
+      const officeCode = `REG-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+      const addressNp = `${province.name_np} / ${district.name_np} / ${localLevel.name_np}`;
+      const addressEn = `${province.name_en} / ${district.name_en} / ${localLevel.name_en}`;
+      const createdOffice = await db
+        .prepare(
+          `INSERT INTO government_offices (
+             office_code, name_np, name_en, office_type_np, office_type_en, govt_level,
+             ministry_id, department_id, province_id, district_id, local_level_id,
+             address_np, address_en, office_head_name, office_head_designation,
+             contact_phone, email, website, is_active
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0)`
+        )
+        .run(
+          officeCode,
+          cleanOfficeName,
+          cleanOfficeName,
+          govtLevelNp[govtLevel as GovtLevel],
+          govtLevelEn[govtLevel as GovtLevel],
+          govtLevel,
+          ministryId,
+          departmentId,
+          provinceId,
+          districtId,
+          localLevelId,
+          addressNp,
+          addressEn,
+          '',
+          '',
+          typeof phone === 'string' ? phone.trim() : '',
+          cleanEmail
+        );
+      officeId = createdOffice.lastInsertRowid;
+    }
+
     const result = await db
       .prepare(
         `INSERT INTO users (
-           username, email, password_hash, full_name_np, full_name_en, phone,
+           username, email, password_hash, full_name_np, full_name_en, phone, ministry_id, province_id,
            is_active, approval_status, must_change_password
-         ) VALUES (?, ?, ?, ?, ?, ?, 0, 'pending', 1)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending', 1)`
       )
       .run(
         cleanUsername,
@@ -148,7 +302,9 @@ apiRouter.post('/auth/signup', async (req: Request, res: Response) => {
         hashPassword(crypto.randomBytes(32).toString('hex')),
         cleanName,
         typeof full_name_en === 'string' && full_name_en.trim() ? full_name_en.trim() : cleanName,
-        typeof phone === 'string' ? phone.trim() : ''
+        typeof phone === 'string' ? phone.trim() : '',
+        ministryId,
+        provinceId
       );
     const userId = Number(result.lastInsertRowid);
     await db.prepare('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)').run(userId, officeRole.id);
@@ -290,9 +446,10 @@ apiRouter.get('/master/all', requireAuth, async (_req: AuthRequest, res: Respons
   const offices = await db
     .prepare(
       `SELECT go.*, m.name_np AS ministry_name_np, m.name_en AS ministry_name_en,
-              d.name_np AS department_name_np, p.name_np AS province_name_np, p.name_en AS province_name_en,
+              d.name_np AS department_name_np, d.name_en AS department_name_en,
+              p.name_np AS province_name_np, p.name_en AS province_name_en,
               dist.name_np AS district_name_np, dist.name_en AS district_name_en, dist.geo_key AS district_geo_key,
-              ll.name_np AS local_level_name_np
+              ll.name_np AS local_level_name_np, ll.name_en AS local_level_name_en
        FROM government_offices go
        LEFT JOIN ministries m ON m.id = go.ministry_id
        LEFT JOIN departments d ON d.id = go.department_id
@@ -2224,16 +2381,33 @@ apiRouter.post(
       });
     }
 
-    const approved = await db
-      .prepare(
-        `UPDATE users
-         SET password_hash = ?, is_active = 1, must_change_password = 1, approval_status = 'approved'
-         WHERE id = ? AND approval_status = 'approving' AND is_active = 0`
-      )
-      .run(hashPassword(temporaryPassword), userId);
-    if (Number(approved.changes) !== 1) {
-      console.error(`Account ${userId} received approval email but could not be activated.`);
-      return res.status(500).json({ error: 'इमेल पठाइयो तर खाता सक्रिय गर्न सकिएन। प्रशासकसँग सम्पर्क गर्नुहोस्।' });
+    await db.exec('BEGIN TRANSACTION');
+    try {
+      const approved = await db
+        .prepare(
+          `UPDATE users
+           SET password_hash = ?, is_active = 1, must_change_password = 1, approval_status = 'approved'
+           WHERE id = ? AND approval_status = 'approving' AND is_active = 0`
+        )
+        .run(hashPassword(temporaryPassword), userId);
+      if (Number(approved.changes) !== 1) {
+        await db.exec('ROLLBACK');
+        console.error(`Account ${userId} received approval email but could not be activated.`);
+        return res.status(500).json({ error: 'इमेल पठाइयो तर खाता सक्रिय गर्न सकिएन। प्रशासकसँग सम्पर्क गर्नुहोस्।' });
+      }
+      await db
+        .prepare(
+          `UPDATE government_offices
+           SET is_active = 1
+           WHERE office_code LIKE 'REG-%'
+             AND id IN (SELECT office_id FROM office_users WHERE user_id = ?)`
+        )
+        .run(userId);
+      await db.exec('COMMIT');
+    } catch (error) {
+      await db.exec('ROLLBACK');
+      console.error('User approval finalization failed:', error);
+      return res.status(500).json({ error: 'इमेल पठाइयो तर प्रयोगकर्ता वा कार्यालय सक्रिय गर्न सकिएन।' });
     }
 
     await writeAuditLog(req.authUser!.id, 'APPROVE_USER', 'user', userId, { username: pendingUser.username }, req.ip || '');

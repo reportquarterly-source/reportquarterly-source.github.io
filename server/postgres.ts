@@ -3,7 +3,12 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Request, Response, NextFunction } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 import pg from 'pg';
-import { LOCAL_LEVELS_SEED, MINISTRIES_SEED, getLocalLevelKey } from '../src/data/nepalMasterData.ts';
+import {
+  DEPARTMENTS_SEED,
+  LOCAL_LEVELS_SEED,
+  MINISTRIES_SEED,
+  getLocalLevelKey,
+} from '../src/data/nepalMasterData.ts';
 
 const { Pool, types } = pg;
 types.setTypeParser(20, (value) => Number(value));
@@ -595,6 +600,53 @@ export async function migrateAdditionalNepalLocalLevels(source: DatabaseSync) {
   }
 }
 
+export async function migrateMinistryDepartments() {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(208482)');
+
+    const applied = await client.query('SELECT version FROM nvc_migration_state WHERE version = 5');
+    if (applied.rowCount) {
+      await client.query('COMMIT');
+      return;
+    }
+
+    for (const department of DEPARTMENTS_SEED) {
+      const existing = await client.query(
+        'SELECT id FROM departments WHERE ministry_id = $1 AND name_np = $2 ORDER BY id LIMIT 1',
+        [department.ministry_id, department.name_np]
+      );
+      if (existing.rowCount) {
+        await client.query('UPDATE departments SET name_en = $1 WHERE id = $2', [
+          department.name_en,
+          existing.rows[0].id,
+        ]);
+      } else {
+        await client.query(
+          'INSERT INTO departments (ministry_id, name_np, name_en) VALUES ($1, $2, $3)',
+          [department.ministry_id, department.name_np, department.name_en]
+        );
+      }
+    }
+
+    await client.query(
+      `SELECT setval(
+         pg_get_serial_sequence('departments', 'id'),
+         COALESCE((SELECT MAX(id) FROM departments), 1),
+         EXISTS (SELECT 1 FROM departments)
+       )`
+    );
+    await client.query('INSERT INTO nvc_migration_state (version) VALUES (5)');
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function enableRowLevelSecurity(executor: { query: (text: string) => Promise<unknown> }, tableNames: string[]) {
   for (const tableName of tableNames) {
     await executor.query(`ALTER TABLE ${quoteIdentifier(tableName)} ENABLE ROW LEVEL SECURITY`);
@@ -625,6 +677,7 @@ export async function initializeSupabaseDatabase(source: DatabaseSync) {
       await migrateFiscalYearWindow(source);
       await migrateNepalMasterData(source);
       await migrateAdditionalNepalLocalLevels(source);
+      await migrateMinistryDepartments();
       await enableRowLevelSecurity(pool, [
         ...tables.map(({ name }) => name),
         'nvc_migration_state',
@@ -678,7 +731,7 @@ export async function initializeSupabaseDatabase(source: DatabaseSync) {
         applied_at TEXT NOT NULL DEFAULT (NOW()::text)
       )
     `);
-    await client.query('INSERT INTO nvc_migration_state (version) VALUES (1), (2), (3), (4)');
+    await client.query('INSERT INTO nvc_migration_state (version) VALUES (1), (2), (3), (4), (5)');
     await enableRowLevelSecurity(client, [...tables.map(({ name }) => name), 'nvc_migration_state']);
     await client.query('COMMIT');
     console.log(`Migrated ${tables.length} SQLite tables to Supabase PostgreSQL.`);

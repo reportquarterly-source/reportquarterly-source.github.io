@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
   DISTRICTS_77,
+  DEPARTMENTS_SEED,
   LOCAL_LEVELS_SEED,
   MINISTRIES_SEED,
   OFFICIAL_INDICATORS,
@@ -444,6 +445,7 @@ export function initializeDatabase() {
   migrateFiscalYearWindow();
   migrateNepalMasterData();
   migrateAdditionalNepalLocalLevels();
+  migrateDepartments();
 }
 
 function migrateFiscalYearWindow() {
@@ -681,6 +683,40 @@ function migrateAdditionalNepalLocalLevels() {
     db.prepare(
       `INSERT INTO system_settings (key, value, description)
        VALUES (?, '1', 'Sync additional local levels from nepalData.js')
+       ON CONFLICT(key) DO NOTHING`
+    ).run(migrationKey);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function migrateDepartments() {
+  const migrationKey = 'migration_ministry_departments_v1';
+  const applied = db.prepare('SELECT value FROM system_settings WHERE key = ?').get(migrationKey);
+  if (applied) return;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const findDepartment = db.prepare('SELECT id FROM departments WHERE ministry_id = ? AND name_np = ?');
+    const insertDepartment = db.prepare(
+      'INSERT INTO departments (ministry_id, name_np, name_en) VALUES (?, ?, ?)'
+    );
+    const updateDepartment = db.prepare('UPDATE departments SET name_en = ? WHERE id = ?');
+
+    for (const department of DEPARTMENTS_SEED) {
+      const existing = findDepartment.get(department.ministry_id, department.name_np) as { id: number } | undefined;
+      if (existing) {
+        updateDepartment.run(department.name_en, existing.id);
+      } else {
+        insertDepartment.run(department.ministry_id, department.name_np, department.name_en);
+      }
+    }
+
+    db.prepare(
+      `INSERT INTO system_settings (key, value, description)
+       VALUES (?, '1', 'Sync ministry department master data')
        ON CONFLICT(key) DO NOTHING`
     ).run(migrationKey);
     db.exec('COMMIT');

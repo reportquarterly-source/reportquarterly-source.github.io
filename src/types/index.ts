@@ -110,6 +110,7 @@ export interface GovernmentOffice {
   ministry_name_en?: string | null;
   department_id: number | null;
   department_name_np?: string | null;
+  department_name_en?: string | null;
   province_id: number;
   province_name_np?: string;
   province_name_en?: string;
@@ -119,6 +120,7 @@ export interface GovernmentOffice {
   district_geo_key?: string;
   local_level_id: number | null;
   local_level_name_np?: string | null;
+  local_level_name_en?: string | null;
   address_np: string;
   address_en: string;
   office_head_name: string;

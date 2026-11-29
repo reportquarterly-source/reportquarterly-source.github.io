@@ -76,14 +76,62 @@ export function OfficeDashboardView({ onOpenWizard, onViewDetail }: Props) {
                 {activeOffice ? (lang === 'ne' ? activeOffice.name_np : activeOffice.name_en) : t('कार्यालय ड्यासबोर्ड', 'Office Dashboard')}
               </h2>
               {activeOffice && (
-                <p className="text-xs text-slate-600 mt-1">
-                  {activeOffice.office_code} · {activeOffice.province_name_np} · {activeOffice.district_name_np} · {activeOffice.address_np}
-                </p>
-              )}
-              {activeOffice && (
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {t('कार्यालय प्रमुख:', 'Office Head:')} {activeOffice.office_head_name} · {activeOffice.contact_phone} · {activeOffice.email}
-                </p>
+                <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-1 text-xs">
+                  <p>
+                    <span className="text-slate-500">{t('सरकारको तह:', 'Government level:')} </span>
+                    <span className="text-slate-700">
+                      {activeOffice.govt_level === 'federal'
+                        ? t('संघीय सरकार', 'Federal Government')
+                        : activeOffice.govt_level === 'provincial'
+                          ? t('प्रदेश सरकार', 'Provincial Government')
+                          : t('स्थानीय तह', 'Local Government')}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">{t('मन्त्रालय:', 'Ministry:')} </span>
+                    <span className="text-slate-700">
+                      {lang === 'ne' ? activeOffice.ministry_name_np || 'लागू हुँदैन' : activeOffice.ministry_name_en || 'Not applicable'}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">{t('विभाग/निकाय:', 'Department / Agency:')} </span>
+                    <span className="text-slate-700">
+                      {lang === 'ne'
+                        ? activeOffice.department_name_np || 'लागू हुँदैन'
+                        : activeOffice.department_name_en || 'Not applicable'}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">{t('प्रदेश:', 'Province:')} </span>
+                    <span className="text-slate-700">
+                      {lang === 'ne' ? activeOffice.province_name_np : activeOffice.province_name_en}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">{t('जिल्ला:', 'District:')} </span>
+                    <span className="text-slate-700">
+                      {lang === 'ne' ? activeOffice.district_name_np : activeOffice.district_name_en}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">{t('स्थानीय तह:', 'Local level:')} </span>
+                    <span className="text-slate-700">
+                      {lang === 'ne' ? activeOffice.local_level_name_np : activeOffice.local_level_name_en}
+                    </span>
+                  </p>
+                  <p className="sm:col-span-2 xl:col-span-3">
+                    <span className="text-slate-500">{t('कार्यालयको कोड:', 'Office code:')} </span>
+                    <span className="text-slate-700">{activeOffice.office_code}</span>
+                  </p>
+                  {(activeOffice.office_head_name || activeOffice.contact_phone || activeOffice.email) && (
+                    <p className="sm:col-span-2 xl:col-span-3 text-slate-500">
+                      {activeOffice.office_head_name && (
+                        <>{t('कार्यालय प्रमुख:', 'Office Head:')} {activeOffice.office_head_name} · </>
+                      )}
+                      {[activeOffice.contact_phone, activeOffice.email].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           </div>
