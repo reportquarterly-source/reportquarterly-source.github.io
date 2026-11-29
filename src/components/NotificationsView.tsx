@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, CheckCheck, KeyRound } from 'lucide-react';
+import { Bell, CheckCheck, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
 import { NotificationItem } from '../types/index.ts';
@@ -14,6 +14,7 @@ export function NotificationsView({ onOpenSubmission }: Props) {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [passMsg, setPassMsg] = useState('');
   const [passErr, setPassErr] = useState('');
 
@@ -106,7 +107,25 @@ export function NotificationsView({ onOpenSubmission }: Props) {
           </div>
           <div>
             <label className="block font-semibold text-slate-700 mb-1">{t('नयाँ पासवर्ड (कम्तीमा ६ अक्षर)', 'New Password (min 6 chars)')}</label>
-            <input type="password" required minLength={6} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded" />
+            <div className="relative">
+              <input
+                type={showNewPassword ? 'text' : 'password'}
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full px-3 pr-10 py-2 border border-slate-300 rounded"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPassword(!showNewPassword)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                aria-label={showNewPassword ? t('पासवर्ड लुकाउनुहोस्', 'Hide password') : t('पासवर्ड देखाउनुहोस्', 'Show password')}
+                aria-pressed={showNewPassword}
+              >
+                {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
           <button type="submit" className="w-full py-2 bg-[#0F294D] text-white font-semibold rounded hover:bg-[#173a6b]">
             {t('पासवर्ड अद्यावधिक गर्नुहोस्', 'Update Password')}

@@ -647,6 +647,30 @@ export async function migrateMinistryDepartments() {
   }
 }
 
+export async function migrateRoleLabels() {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(208481)');
+
+    const applied = await client.query('SELECT version FROM nvc_migration_state WHERE version = 6');
+    if (applied.rowCount) {
+      await client.query('COMMIT');
+      return;
+    }
+
+    await client.query("UPDATE roles SET name_np = $1 WHERE code = 'review_officer'", ['सतर्कता केन्द्र अधिकृत']);
+    await client.query("UPDATE roles SET name_np = $1 WHERE code = 'viewer_auditor'", ['मूल्याङ्कनकर्ता/परीक्षक']);
+    await client.query('INSERT INTO nvc_migration_state (version) VALUES (6)');
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function enableRowLevelSecurity(executor: { query: (text: string) => Promise<unknown> }, tableNames: string[]) {
   for (const tableName of tableNames) {
     await executor.query(`ALTER TABLE ${quoteIdentifier(tableName)} ENABLE ROW LEVEL SECURITY`);
@@ -678,6 +702,7 @@ export async function initializeSupabaseDatabase(source: DatabaseSync) {
       await migrateNepalMasterData(source);
       await migrateAdditionalNepalLocalLevels(source);
       await migrateMinistryDepartments();
+      await migrateRoleLabels();
       await enableRowLevelSecurity(pool, [
         ...tables.map(({ name }) => name),
         'nvc_migration_state',
@@ -731,7 +756,7 @@ export async function initializeSupabaseDatabase(source: DatabaseSync) {
         applied_at TEXT NOT NULL DEFAULT (NOW()::text)
       )
     `);
-    await client.query('INSERT INTO nvc_migration_state (version) VALUES (1), (2), (3), (4), (5)');
+    await client.query('INSERT INTO nvc_migration_state (version) VALUES (1), (2), (3), (4), (5), (6)');
     await enableRowLevelSecurity(client, [...tables.map(({ name }) => name), 'nvc_migration_state']);
     await client.query('COMMIT');
     console.log(`Migrated ${tables.length} SQLite tables to Supabase PostgreSQL.`);

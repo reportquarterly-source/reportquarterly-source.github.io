@@ -446,6 +446,7 @@ export function initializeDatabase() {
   migrateNepalMasterData();
   migrateAdditionalNepalLocalLevels();
   migrateDepartments();
+  migrateRoleLabels();
 }
 
 function migrateFiscalYearWindow() {
@@ -726,6 +727,27 @@ function migrateDepartments() {
   }
 }
 
+function migrateRoleLabels() {
+  const migrationKey = 'migration_role_labels_v1';
+  const applied = db.prepare('SELECT value FROM system_settings WHERE key = ?').get(migrationKey);
+  if (applied) return;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare("UPDATE roles SET name_np = ? WHERE code = 'review_officer'").run('सतर्कता केन्द्र अधिकृत');
+    db.prepare("UPDATE roles SET name_np = ? WHERE code = 'viewer_auditor'").run('मूल्याङ्कनकर्ता/परीक्षक');
+    db.prepare(
+      `INSERT INTO system_settings (key, value, description)
+       VALUES (?, '1', 'Update Nepali role labels')
+       ON CONFLICT(key) DO NOTHING`
+    ).run(migrationKey);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 function seedInitialData() {
   db.exec('BEGIN TRANSACTION;');
   try {
@@ -733,10 +755,10 @@ function seedInitialData() {
     const rolesData = [
       { id: 1, code: 'super_admin', name_np: 'सुपर एडमिनिस्ट्रेटर', name_en: 'Super Administrator', desc: 'Full system control, master data & audit' },
       { id: 2, code: 'nvc_admin', name_np: 'राष्ट्रिय सतर्कता केन्द्र प्रशासक', name_en: 'NVC Administrator', desc: 'National monitoring, analytics, review & exports' },
-      { id: 3, code: 'review_officer', name_np: 'केन्द्र समीक्षा अधिकृत', name_en: 'Center Review Officer', desc: 'Indicator review, feedback & directives' },
+      { id: 3, code: 'review_officer', name_np: 'सतर्कता केन्द्र अधिकृत', name_en: 'Center Review Officer', desc: 'Indicator review, feedback & directives' },
       { id: 4, code: 'ministry_user', name_np: 'मन्त्रालय/विभाग प्रयोगकर्ता', name_en: 'Ministry/Department User', desc: 'Monitor subordinate ministry offices' },
       { id: 5, code: 'office_user', name_np: 'सरकारी कार्यालय प्रयोगकर्ता', name_en: 'Government Office User', desc: 'Fill, save, certify and submit quarterly reports' },
-      { id: 6, code: 'viewer_auditor', name_np: 'अवलोकनकर्ता/लेखापरीक्षक', name_en: 'Viewer / Auditor', desc: 'Read-only access to permitted scope' },
+      { id: 6, code: 'viewer_auditor', name_np: 'मूल्याङ्कनकर्ता/परीक्षक', name_en: 'Viewer / Auditor', desc: 'Read-only access to permitted scope' },
     ];
     const insRole = db.prepare('INSERT INTO roles (id, code, name_np, name_en, description) VALUES (?, ?, ?, ?, ?)');
     for (const r of rolesData) insRole.run(r.id, r.code, r.name_np, r.name_en, r.desc);
