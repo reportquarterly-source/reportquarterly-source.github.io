@@ -214,10 +214,10 @@ export function LoginPage() {
       }}
     >
       {/* Official Government Top Strip */}
-      <div className="bg-[#0F294D] text-white border-b-4 border-[#B91C1C]">
+      <div className="bg-[#0F294D] text-white border-b-1 border-[#B91C1C]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
-            <img src={emblem} alt="National Vigilance Center Emblem" className="h-[42px] w-[42px] shrink-0 object-contain" />
+            <img src={emblem} alt="National Vigilance Center Emblem" className="h-[52px] w-[52px] shrink-0 object-contain" />
             <div className="min-w-0">
               <p className="text-xs text-slate-300 leading-tight truncate">
                 {t('नेपाल सरकार', 'Government of Nepal')}
@@ -229,7 +229,7 @@ export function LoginPage() {
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2 text-xs sm:text-sm text-white">
             <span className="whitespace-nowrap">{nepaliDateLabel}</span>
-            <img src={nepalFlag} alt="नेपालको झण्डा" className="h-7 w-7 shrink-0 object-contain" />
+            <img src={nepalFlag} alt="नेपालको झण्डा" className="h-12 w-12 shrink-0 object-contain" />
           </div>
           {/* <button
             type="button"

@@ -15,7 +15,7 @@ import { CalendarDays, Download, Filter, RotateCcw, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
 import { DashboardAnalytics, DashboardFilters, GovtLevel, SubmissionListItem, SubmissionStatus } from '../types/index.ts';
-import { formatNum, formatPct, toDevanagariDigits } from '../utils/nepaliDate.ts';
+import { formatNum, formatPct, getCurrentNepaliDateISO, toDevanagariDigits } from '../utils/nepaliDate.ts';
 import { getNepaliCalendarApi } from '../utils/nepaliCalendar.ts';
 import { NepalMap } from './NepalMap.tsx';
 import { StatusTag } from './NvcLogo.tsx';
@@ -67,11 +67,17 @@ export function DashboardView({ onOpenSubmission }: Props) {
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [analytics, setAnalytics] = useState<DashboardAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
+  const [todayBsDate, setTodayBsDate] = useState(getCurrentNepaliDateISO);
   const [error, setError] = useState('');
   const [kpiDrawer, setKpiDrawer] = useState<{ title: string; list: SubmissionListItem[] } | null>(null);
   const [activeSectionTab, setActiveSectionTab] = useState<'overview' | 'ministry' | 'indicators' | 'services' | 'trends'>('overview');
   const dateFromInput = useRef<HTMLInputElement>(null);
   const dateToInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setTodayBsDate(getCurrentNepaliDateISO()), 60_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
 
   const queryString = useMemo(() => {
     const p = new URLSearchParams();
@@ -303,28 +309,30 @@ export function DashboardView({ onOpenSubmission }: Props) {
           <div className="flex flex-wrap items-center gap-2">
             {/* Fiscal Year Multi-toggle */}
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-md">
-              {master?.fiscal_years.map((fy) => {
-                const active = filters.fiscalYearIds.includes(fy.id);
-                return (
-                  <button
-                    key={fy.id}
-                    type="button"
-                    onClick={() =>
-                      setFilters((f) => ({
-                        ...f,
-                        fiscalYearIds: f.fiscalYearIds.includes(fy.id) && f.fiscalYearIds.length > 1
-                          ? f.fiscalYearIds.filter((id) => id !== fy.id)
-                          : toggleArr(f.fiscalYearIds, fy.id),
-                      }))
-                    }
-                    className={`px-2.5 py-1 text-xs font-semibold rounded whitespace-nowrap transition-colors ${
-                      active ? 'bg-white text-[#0F294D] shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {t('आ.व.', 'FY')} {lang === 'ne' ? fy.name_np : fy.code}
-                  </button>
-                );
-              })}
+              {master?.fiscal_years
+                .filter((fy) => fy.code !== '2084/85' || todayBsDate >= '2084/04/01')
+                .map((fy) => {
+                  const active = filters.fiscalYearIds.includes(fy.id);
+                  return (
+                    <button
+                      key={fy.id}
+                      type="button"
+                      onClick={() =>
+                        setFilters((f) => ({
+                          ...f,
+                          fiscalYearIds: f.fiscalYearIds.includes(fy.id) && f.fiscalYearIds.length > 1
+                            ? f.fiscalYearIds.filter((id) => id !== fy.id)
+                            : toggleArr(f.fiscalYearIds, fy.id),
+                        }))
+                      }
+                      className={`px-2.5 py-1 text-xs font-semibold rounded whitespace-nowrap transition-colors ${
+                        active ? 'bg-white text-[#0F294D] shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {t('आ.व.', 'FY')} {lang === 'ne' ? fy.name_np : fy.code}
+                    </button>
+                  );
+                })}
             </div>
 
             {/* Quarter Multi-toggle */}

@@ -3,7 +3,7 @@ import { Building2, Calendar, Edit3, Eye, FilePlus2, MessageSquare } from 'lucid
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
 import { SubmissionFull, SubmissionListItem } from '../types/index.ts';
-import { formatNum, formatPct, toDevanagariDigits } from '../utils/nepaliDate.ts';
+import { formatNum, formatPct, getCurrentNepaliDateISO, toDevanagariDigits } from '../utils/nepaliDate.ts';
 import { StatusTag } from './NvcLogo.tsx';
 
 interface Props {
@@ -20,6 +20,7 @@ export function OfficeDashboardView({ onOpenWizard, onViewDetail }: Props) {
   const [loading, setLoading] = useState(true);
   const [busyPeriodId, setBusyPeriodId] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const [todayBsDate, setTodayBsDate] = useState(getCurrentNepaliDateISO);
 
   const activeOffice = master?.offices.find((o) => o.id === selectedOfficeId);
 
@@ -43,6 +44,11 @@ export function OfficeDashboardView({ onOpenWizard, onViewDetail }: Props) {
     loadSubmissions();
   }, [selectedOfficeId]);
 
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setTodayBsDate(getCurrentNepaliDateISO()), 60_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
   const handleStartOrResume = async (periodId: number) => {
     if (!selectedOfficeId) return;
     setBusyPeriodId(periodId);
@@ -60,7 +66,11 @@ export function OfficeDashboardView({ onOpenWizard, onViewDetail }: Props) {
     }
   };
 
-  const openPeriods = master?.reporting_periods.filter((p) => p.status === 'open') || [];
+  const openPeriods = master?.reporting_periods.filter(
+    (period) =>
+      period.status === 'open' ||
+      (period.start_date_bs <= todayBsDate && todayBsDate <= period.deadline_bs)
+  ) || [];
 
   return (
     <div className="space-y-6">
@@ -162,7 +172,7 @@ export function OfficeDashboardView({ onOpenWizard, onViewDetail }: Props) {
         <div className="flex items-center gap-2 mb-4">
           <Calendar className="w-4 h-4 text-[#0F294D]" />
           <h3 className="text-base font-bold text-[#0F294D]">
-            {t('खुला त्रैमासिक प्रतिवेदन अवधि (प्रतिवेदन भर्नुहोस् / सम्पादन गर्नुहोस्)', 'Open Reporting Periods')}
+            {t('त्रैमासिक प्रतिवेदन (प्रतिवेदन भर्नुहोस् / सम्पादन गर्नुहोस्)', 'Open Reporting Periods')}
           </h3>
         </div>
 

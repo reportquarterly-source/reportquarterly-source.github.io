@@ -5,7 +5,6 @@ import {
   CheckCheck,
   ChevronRight,
   ClipboardList,
-  Globe,
   Home,
   LayoutDashboard,
   LogOut,
@@ -28,6 +27,7 @@ import { ReportingWizard } from './components/ReportingWizard.tsx';
 import { SubmissionDetailView } from './components/SubmissionDetailView.tsx';
 import { AdminConsoleView } from './components/AdminConsoleView.tsx';
 import { NotificationsView } from './components/NotificationsView.tsx';
+import { Modal } from './components/ui/Modal.tsx';
 import { AuthUser, NotificationItem } from './types/index.ts';
 import { getCurrentBsDate } from './utils/nepaliDate.ts';
 
@@ -87,7 +87,7 @@ function parseHashToView(hash: string, user: AuthUser | null): ViewMode {
 
 function MainShell() {
   const { user, logout, apiFetch } = useAuth();
-  const { lang, toggleLang, t } = useI18n();
+  const { lang, t } = useI18n();
   const toast = useToast();
 
   const isOfficeUser = user?.role === 'office_user';
@@ -98,6 +98,7 @@ function MainShell() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [logoutConfirmationOpen, setLogoutConfirmationOpen] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
 
   const unreadCount = useMemo(() => notifications.filter((n) => !n.is_read).length, [notifications]);
@@ -233,7 +234,7 @@ function MainShell() {
     try {
       await apiFetch('/api/notifications/read-all', { method: 'POST' });
       setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
-      toast.success(t('सबै सूचना पठित चिन्ह लगाइयो।', 'All notifications marked as read.'));
+      toast.success(t('सबै सूचना पढिएको चिन्ह लगाइयो।', 'All notifications marked as read.'));
     } catch {
       toast.error(t('सूचना अद्यावधिक गर्न सकिएन।', 'Could not update notifications.'));
     }
@@ -272,8 +273,8 @@ function MainShell() {
 
       {/* Sidebar */}
       <aside
-        className={`no-print fixed lg:static inset-y-0 left-0 z-40 bg-[#0F294D] text-white flex flex-col shrink-0 transition-all duration-200 border-t-4 border-[#B91C1C] ${
-          sidebarCollapsed ? 'lg:w-[74px] w-[264px]' : 'w-[264px]'
+        className={`no-print fixed lg:static inset-y-0 left-0 z-40 bg-[#0F294D] text-white flex flex-col shrink-0 transition-all duration-200 border-t-1 border-[#B91C1C] ${
+          sidebarCollapsed ? 'lg:w-[63px] w-[224px]' : 'w-[224px]'
         } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         <div className="p-4 border-b border-white/10 flex items-center justify-between gap-2">
@@ -363,40 +364,11 @@ function MainShell() {
           )}
         </nav>
 
-        <div className="p-3 border-t border-white/10 space-y-2">
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            className="hidden lg:flex w-full items-center justify-center gap-2 px-3 py-2 text-xs font-medium bg-white/5 hover:bg-white/15 rounded-md text-slate-200"
-            title={sidebarCollapsed ? t('साइडबार खोल्नुहोस्', 'Expand sidebar') : t('साइडबार सानो पार्नुहोस्', 'Collapse sidebar')}
-          >
-            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-            {!sidebarCollapsed && <span>{t('साइडबार सानो पार्नुहोस्', 'Collapse Sidebar')}</span>}
-          </button>
-          <button
-            type="button"
-            onClick={toggleLang}
-            title={lang === 'ne' ? 'Switch to English' : 'नेपाली भाषामा हेर्नुहोस्'}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium bg-white/10 hover:bg-white/15 rounded-md text-white"
-          >
-            <Globe className="w-3.5 h-3.5 shrink-0" />
-            {!sidebarCollapsed && (lang === 'ne' ? 'Switch to English' : 'नेपाली भाषामा हेर्नुहोस्')}
-          </button>
-          <button
-            type="button"
-            onClick={logout}
-            title={t('बाहिर निस्कनुहोस्', 'Sign Out')}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium border border-white/20 hover:bg-red-700/80 rounded-md text-white"
-          >
-            <LogOut className="w-3.5 h-3.5 shrink-0" />
-            {!sidebarCollapsed && <span>{t('बाहिर निस्कनुहोस्', 'Sign Out')}</span>}
-          </button>
-        </div>
       </aside>
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="no-print bg-white border-b border-slate-200 border-t-4 border-t-[#B91C1C] px-4 sm:px-6 py-3 flex items-center justify-between gap-4 sticky top-0 z-20">
+        <header className="no-print bg-white border-b border-slate-200 border-t-1 border-t-[#B91C1C] px-4 sm:px-6 py-3 flex items-center justify-between gap-4 sticky top-0 z-20">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -474,7 +446,7 @@ function MainShell() {
                         className="inline-flex items-center gap-1 text-[11px] text-slate-200 hover:text-white"
                       >
                         <CheckCheck className="w-3.5 h-3.5" />
-                        {t('सबै पठित', 'Mark all read')}
+                        {t('सबै पढिएको', 'Mark all read')}
                       </button>
                     )}
                   </div>
@@ -522,6 +494,15 @@ function MainShell() {
                 </div>
               )}
             </div>
+            <button
+              type="button"
+              onClick={() => setLogoutConfirmationOpen(true)}
+              className="p-2 rounded-md border border-slate-200 hover:bg-red-50 hover:text-red-700 text-slate-700"
+              aria-label={t('बाहिर निस्कनुहोस्', 'Sign out')}
+              title={t('बाहिर निस्कनुहोस्', 'Sign out')}
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         </header>
 
@@ -577,6 +558,32 @@ function MainShell() {
             </p>
           </div>
         </footer>
+        <Modal
+          open={logoutConfirmationOpen}
+          onClose={() => setLogoutConfirmationOpen(false)}
+          title={t('के तपाईं लगआउट गर्न चाहनुहुन्छ?', 'Are you sure you want to log out?')}
+          maxWidthClass="max-w-sm"
+        >
+          <div className="flex justify-end gap-2 p-4">
+            <button
+              type="button"
+              onClick={() => setLogoutConfirmationOpen(false)}
+              className="px-4 py-2 text-sm font-medium border border-slate-300 rounded-md text-slate-700 hover:bg-slate-50"
+            >
+              {t('होइन', 'No')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLogoutConfirmationOpen(false);
+                logout();
+              }}
+              className="px-4 py-2 text-sm font-semibold rounded-md bg-red-700 text-white hover:bg-red-800"
+            >
+              {t('हो', 'Yes')}
+            </button>
+          </div>
+        </Modal>
       </div>
     </div>
   );

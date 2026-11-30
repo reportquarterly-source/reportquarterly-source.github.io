@@ -1,3 +1,5 @@
+import NepaliDate from 'nepali-date-converter';
+
 const DEVANAGARI_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
 
 export function toDevanagariDigits(value: string | number | null | undefined): string {
@@ -18,6 +20,26 @@ export function formatNum(value: number | string | null | undefined, lang: 'ne' 
 export function formatPct(value: number, lang: 'ne' | 'en', decimals = 1): string {
   const fixed = Number.isFinite(value) ? value.toFixed(decimals) : '0.0';
   return `${lang === 'ne' ? toDevanagariDigits(fixed) : fixed}%`;
+}
+
+export function getCurrentNepaliDateISO(date = new Date()): string {
+  const dateParts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kathmandu',
+    calendar: 'gregory',
+    numberingSystem: 'latn',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: 'year' | 'month' | 'day') => dateParts.find((item) => item.type === type)?.value;
+  const year = Number(part('year'));
+  const month = Number(part('month'));
+  const day = Number(part('day'));
+  if (!year || !month || !day) {
+    throw new Error('Could not determine the current date in Nepal.');
+  }
+
+  return new NepaliDate(new Date(year, month - 1, day, 12)).format('YYYY/MM/DD');
 }
 
 export const BS_MONTHS_NP = [

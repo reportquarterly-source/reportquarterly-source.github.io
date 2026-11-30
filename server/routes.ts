@@ -25,6 +25,7 @@ import {
   SubmissionListItem,
   SubmissionStatus,
 } from '../src/types/index.ts';
+import { getCurrentNepaliDateISO } from '../src/utils/nepaliDate.ts';
 
 function isUniqueConstraintError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -951,7 +952,10 @@ apiRouter.post('/submissions/init', requireAuth, requireRoles('office_user', 'su
     return res.json({ submission: full });
   }
 
-  if (period.status === 'closed' && req.authUser!.role === 'office_user') {
+  const todayBsDate = getCurrentNepaliDateISO();
+  const isWithinReportingWindow =
+    String(period.start_date_bs) <= todayBsDate && todayBsDate <= String(period.deadline_bs);
+  if (period.status === 'closed' && !isWithinReportingWindow && req.authUser!.role === 'office_user') {
     return res.status(400).json({ error: 'यो त्रैमासिक प्रतिवेदन अवधि बन्द गरिएको छ।' });
   }
 
@@ -1787,8 +1791,9 @@ async function buildAnalytics(req: AuthRequest): Promise<DashboardAnalytics> {
 
   let subWhere = `WHERE rp.fiscal_year_id IN (${effectiveFyIds.map(() => '?').join(',')}) AND rp.quarter_number IN (${effectiveQNums
     .map(() => '?')
-    .join(',')})`;
-  const subParams: Array<string | number> = [...effectiveFyIds, ...effectiveQNums];
+    .join(',')})
+    AND s.office_id IN (SELECT go.id FROM government_offices go ${officeWhere})`;
+  const subParams: Array<string | number> = [...effectiveFyIds, ...effectiveQNums, ...officeParams];
 
   if (statuses.length > 0) {
     subWhere += ` AND s.status IN (${statuses.map(() => '?').join(',')})`;
@@ -1823,8 +1828,6 @@ async function buildAnalytics(req: AuthRequest): Promise<DashboardAnalytics> {
     )
     .all(...officeParams) as Array<Record<string, unknown>>;
 
-  const filteredOfficeIdSet = new Set(filteredOffices.map((o) => Number(o.id)));
-
   const rawSubs = await db
     .prepare(
       `SELECT s.id, s.office_id, go.office_code, go.name_np AS office_name_np, go.name_en AS office_name_en,
@@ -1857,7 +1860,7 @@ async function buildAnalytics(req: AuthRequest): Promise<DashboardAnalytics> {
     )
     .all(...subParams) as Array<Record<string, unknown>>;
 
-  const matchingSubsRaw = rawSubs.filter((r) => filteredOfficeIdSet.has(Number(r.office_id)));
+  const matchingSubsRaw = rawSubs;
 
   const submissions: SubmissionListItem[] = matchingSubsRaw.map((r) => ({
     id: Number(r.id),
@@ -2087,56 +2090,65 @@ async function buildAnalytics(req: AuthRequest): Promise<DashboardAnalytics> {
     });
   }
 
-  // Quarterly Trend Analysis across all periods (filtered by selected offices!)
-  const allPeriods = await db
+  // Aggregate all quarterly trends in one query instead of querying each period separately.
+  const trendRows = await db
     .prepare(
-      `SELECT rp.id, fy.code AS fy_code, fy.name_np AS fy_np, rp.quarter_number
-       FROM reporting_periods rp
+      `WITH trend_submissions AS (
+         SELECT s.id, s.reporting_period_id, s.is_timely, s.implementation_score
+         FROM submissions s
+         JOIN government_offices go ON go.id = s.office_id
+         ${officeWhere}
+           AND s.status IN (${Array.from(submittedStatuses).map(() => '?').join(',')})
+       ),
+       service_totals AS (
+         SELECT sd.submission_id,
+                SUM(sd.received_count) AS received,
+                SUM(sd.disposed_count) AS disposed
+         FROM service_details sd
+         JOIN trend_submissions ts ON ts.id = sd.submission_id
+         GROUP BY sd.submission_id
+       )
+       SELECT fy.code AS fy_code, fy.name_np AS fy_np, rp.quarter_number,
+              COUNT(ts.id) AS submitted_count,
+              SUM(CASE WHEN ts.is_timely = 1 THEN 1 ELSE 0 END) AS timely_count,
+              AVG(COALESCE(ts.implementation_score, 0)) AS avg_impl_pct,
+              SUM(COALESCE(ops.total_services, 0)) AS total_services,
+              SUM(COALESCE(ops.prepared_forms, 0)) AS prepared_forms,
+              SUM(COALESCE(ops.in_use_forms, 0)) AS in_use_forms,
+              SUM(COALESCE(st.received, 0)) AS total_received,
+              SUM(COALESCE(st.disposed, 0)) AS total_disposed
+       FROM trend_submissions ts
+       JOIN reporting_periods rp ON rp.id = ts.reporting_period_id
        JOIN fiscal_years fy ON fy.id = rp.fiscal_year_id
+       LEFT JOIN office_progress_summary ops ON ops.submission_id = ts.id
+       LEFT JOIN service_totals st ON st.submission_id = ts.id
+       GROUP BY rp.id, fy.code, fy.name_np, rp.quarter_number
        ORDER BY rp.fiscal_year_id ASC, rp.quarter_number ASC`
     )
-    .all() as Array<{ id: number; fy_code: string; fy_np: string; quarter_number: number }>;
+    .all(...officeParams, ...submittedStatuses) as Array<Record<string, unknown>>;
 
-  const quarterlyTrends = (await Promise.all(allPeriods
-    .map(async (per) => {
-      const pRows = await db
-        .prepare(
-          `SELECT s.id, s.office_id, s.status, s.is_timely, s.implementation_score,
-                  COALESCE(ops.total_services, 0) AS total_services,
-                  COALESCE(ops.prepared_forms, 0) AS prepared_forms,
-                  COALESCE(ops.in_use_forms, 0) AS in_use_forms,
-                  COALESCE((SELECT SUM(received_count) FROM service_details sd WHERE sd.submission_id = s.id), 0) AS rec,
-                  COALESCE((SELECT SUM(disposed_count) FROM service_details sd WHERE sd.submission_id = s.id), 0) AS disp
-           FROM submissions s
-           LEFT JOIN office_progress_summary ops ON ops.submission_id = s.id
-           WHERE s.reporting_period_id = ?`
-        )
-        .all(per.id) as Array<Record<string, unknown>>;
+  const qLabelsNp = ['', 'प्रथम', 'दोस्रो', 'तेस्रो', 'चौथो'];
+  const quarterlyTrends = trendRows.map((row) => {
+    const totalServices = Number(row.total_services || 0);
+    const preparedForms = Number(row.prepared_forms || 0);
+    const inUseForms = Number(row.in_use_forms || 0);
+    const totalReceived = Number(row.total_received || 0);
+    const totalDisposed = Number(row.total_disposed || 0);
+    const quarterNumber = Number(row.quarter_number);
 
-      const scoped = pRows.filter((r) => filteredOfficeIdSet.has(Number(r.office_id)) && submittedStatuses.has(String(r.status)));
-      if (scoped.length === 0) return null;
-
-      const tSvc = scoped.reduce((a, b) => a + Number(b.total_services || 0), 0);
-      const tPrep = scoped.reduce((a, b) => a + Number(b.prepared_forms || 0), 0);
-      const tInUse = scoped.reduce((a, b) => a + Number(b.in_use_forms || 0), 0);
-      const tRec = scoped.reduce((a, b) => a + Number(b.rec || 0), 0);
-      const tDisp = scoped.reduce((a, b) => a + Number(b.disp || 0), 0);
-      const qLabelsNp = ['', 'प्रथम', 'दोस्रो', 'तेस्रो', 'चौथो'];
-
-      return {
-        period_label_np: `${per.fy_np} (${qLabelsNp[per.quarter_number]})`,
-        period_label_en: `${per.fy_code} Q${per.quarter_number}`,
-        fiscal_year_code: per.fy_code,
-        quarter_number: per.quarter_number,
-        submitted_count: scoped.length,
-        timely_count: scoped.filter((r) => Boolean(r.is_timely)).length,
-        avg_impl_pct: Math.round((scoped.reduce((a, b) => a + Number(b.implementation_score || 0), 0) / scoped.length) * 10) / 10,
-        prepared_rate_pct: tSvc > 0 ? Math.round((tPrep / tSvc) * 1000) / 10 : 0,
-        in_use_rate_pct: tSvc > 0 ? Math.round((tInUse / tSvc) * 1000) / 10 : 0,
-        disposal_rate_pct: tRec > 0 ? Math.round((tDisp / tRec) * 1000) / 10 : 0,
-      };
-    })))
-    .filter((x): x is NonNullable<typeof x> => x !== null);
+    return {
+      period_label_np: `${String(row.fy_np)} (${qLabelsNp[quarterNumber]})`,
+      period_label_en: `${String(row.fy_code)} Q${quarterNumber}`,
+      fiscal_year_code: String(row.fy_code),
+      quarter_number: quarterNumber,
+      submitted_count: Number(row.submitted_count || 0),
+      timely_count: Number(row.timely_count || 0),
+      avg_impl_pct: Math.round(Number(row.avg_impl_pct || 0) * 10) / 10,
+      prepared_rate_pct: totalServices > 0 ? Math.round((preparedForms / totalServices) * 1000) / 10 : 0,
+      in_use_rate_pct: totalServices > 0 ? Math.round((inUseForms / totalServices) * 1000) / 10 : 0,
+      disposal_rate_pct: totalReceived > 0 ? Math.round((totalDisposed / totalReceived) * 1000) / 10 : 0,
+    };
+  });
 
   return {
     kpis: {

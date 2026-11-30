@@ -671,6 +671,171 @@ export async function migrateRoleLabels() {
   }
 }
 
+export async function migrateDemoSeedData(source: DatabaseSync) {
+  const seedOfficeCodes = (source
+    .prepare('SELECT office_code FROM government_offices ORDER BY id')
+    .all() as Array<{ office_code: string }>)
+    .map(({ office_code }) => office_code)
+    .filter((code) => {
+      const match = /^NVC-(?:FED|PRV|LOC)-(\d{3})$/.exec(code);
+      return Boolean(match && Number(match[1]) >= 1 && Number(match[1]) <= 42);
+    });
+  const seedOfficeNumbers = new Set(seedOfficeCodes.map((code) => Number(code.slice(-3))));
+  if (seedOfficeCodes.length !== 42 || seedOfficeNumbers.size !== 42) {
+    throw new Error('The local database does not contain the expected 42 demo office markers.');
+  }
+
+  const seedNotifications = source
+    .prepare('SELECT title_np, title_en, message_np, message_en, type FROM notifications')
+    .all() as Array<{ title_np: string; title_en: string; message_np: string; message_en: string; type: string }>;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(208486)');
+
+    const applied = await client.query('SELECT version FROM nvc_migration_state WHERE version = 7');
+    if (applied.rowCount) {
+      await client.query('COMMIT');
+      return;
+    }
+
+    const offices = await client.query(
+      'SELECT id FROM government_offices WHERE office_code = ANY($1::text[]) FOR UPDATE',
+      [seedOfficeCodes]
+    );
+    const officeIds = offices.rows.map((row) => Number(row.id));
+    if (officeIds.length !== seedOfficeCodes.length) {
+      throw new Error('The Supabase database does not contain all expected demo offices.');
+    }
+
+    const submissions = await client.query(
+      'SELECT id FROM submissions WHERE office_id = ANY($1::int[]) FOR UPDATE',
+      [officeIds]
+    );
+    const submissionIds = submissions.rows.map((row) => Number(row.id));
+    const submissionIdTexts = submissionIds.map(String);
+    const feedbacks = submissionIds.length
+      ? await client.query('SELECT id FROM feedbacks WHERE submission_id = ANY($1::int[])', [submissionIds])
+      : { rows: [] };
+    const feedbackIds = feedbacks.rows.map((row) => Number(row.id));
+    const attachments = submissionIds.length
+      ? await client.query('SELECT id FROM submission_attachments WHERE submission_id = ANY($1::int[])', [submissionIds])
+      : { rows: [] };
+    const attachmentIds = attachments.rows.map((row) => Number(row.id));
+
+    const demoUsers = await client.query(
+      `SELECT DISTINCT ou.user_id
+       FROM office_users ou
+       JOIN user_roles ur ON ur.user_id = ou.user_id
+       JOIN roles r ON r.id = ur.role_id
+       WHERE ou.office_id = ANY($1::int[])
+         AND r.code = 'office_user'
+         AND NOT EXISTS (
+           SELECT 1 FROM office_users other
+           WHERE other.user_id = ou.user_id AND other.office_id <> ALL($1::int[])
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM user_roles other_role
+           JOIN roles other_role_name ON other_role_name.id = other_role.role_id
+           WHERE other_role.user_id = ou.user_id AND other_role_name.code <> 'office_user'
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM submissions s
+           WHERE s.office_id <> ALL($1::int[])
+             AND (s.submitted_by = ou.user_id OR s.reviewed_by = ou.user_id)
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM feedbacks f
+           JOIN submissions s ON s.id = f.submission_id
+           WHERE s.office_id <> ALL($1::int[]) AND f.author_id = ou.user_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM feedback_replies fr
+           JOIN feedbacks f ON f.id = fr.feedback_id
+           JOIN submissions s ON s.id = f.submission_id
+           WHERE s.office_id <> ALL($1::int[]) AND fr.user_id = ou.user_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM reviews rv
+           JOIN submissions s ON s.id = rv.submission_id
+           WHERE s.office_id <> ALL($1::int[]) AND rv.reviewer_id = ou.user_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM submission_attachments sa
+           JOIN submissions s ON s.id = sa.submission_id
+           WHERE s.office_id <> ALL($1::int[]) AND sa.uploaded_by = ou.user_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM submission_status_history sh
+           JOIN submissions s ON s.id = sh.submission_id
+           WHERE s.office_id <> ALL($1::int[]) AND sh.changed_by = ou.user_id
+         )`,
+      [officeIds]
+    );
+    const demoUserIds = demoUsers.rows.map((row) => Number(row.user_id));
+    const demoUserIdTexts = demoUserIds.map(String);
+
+    await client.query(
+      `DELETE FROM notifications
+       WHERE office_id = ANY($1::int[])
+          OR link_submission_id = ANY($2::int[])
+          OR user_id = ANY($3::int[])`,
+      [officeIds, submissionIds, demoUserIds]
+    );
+    for (const notification of seedNotifications) {
+      await client.query(
+        `DELETE FROM notifications
+         WHERE title_np = $1 AND title_en = $2 AND message_np = $3 AND message_en = $4 AND type = $5`,
+        [
+          notification.title_np,
+          notification.title_en,
+          notification.message_np,
+          notification.message_en,
+          notification.type,
+        ]
+      );
+    }
+
+    await client.query(
+      `DELETE FROM audit_logs
+       WHERE user_id = ANY($1::int[])
+          OR (entity_type = 'submission' AND entity_id = ANY($2::text[]))
+          OR (entity_type = 'feedback' AND entity_id = ANY($3::text[]))
+          OR (entity_type = 'attachment' AND entity_id = ANY($4::text[]))
+          OR (entity_type = 'government_office' AND entity_id = ANY($5::text[]))
+          OR (entity_type = 'user' AND entity_id = ANY($6::text[]))`,
+      [demoUserIds, submissionIdTexts, feedbackIds.map(String), attachmentIds.map(String), officeIds.map(String), demoUserIdTexts]
+    );
+    await client.query('DELETE FROM submissions WHERE office_id = ANY($1::int[])', [officeIds]);
+    await client.query('DELETE FROM government_offices WHERE id = ANY($1::int[])', [officeIds]);
+    if (demoUserIds.length) {
+      await client.query('DELETE FROM users WHERE id = ANY($1::int[])', [demoUserIds]);
+    }
+
+    const remaining = await client.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM government_offices WHERE office_code = ANY($1::text[])) AS offices,
+         (SELECT COUNT(*)::int FROM submissions WHERE office_id = ANY($2::int[])) AS submissions`,
+      [seedOfficeCodes, officeIds]
+    );
+    if (remaining.rows[0].offices !== 0 || remaining.rows[0].submissions !== 0) {
+      throw new Error('Demo seed cleanup did not remove all targeted offices and submissions.');
+    }
+
+    await client.query('INSERT INTO nvc_migration_state (version) VALUES (7)');
+    await client.query('COMMIT');
+    console.log(
+      `Removed ${officeIds.length} demo offices, ${submissionIds.length} demo submissions, and ${demoUserIds.length} linked office-user accounts.`
+    );
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function enableRowLevelSecurity(executor: { query: (text: string) => Promise<unknown> }, tableNames: string[]) {
   for (const tableName of tableNames) {
     await executor.query(`ALTER TABLE ${quoteIdentifier(tableName)} ENABLE ROW LEVEL SECURITY`);
@@ -703,6 +868,7 @@ export async function initializeSupabaseDatabase(source: DatabaseSync) {
       await migrateAdditionalNepalLocalLevels(source);
       await migrateMinistryDepartments();
       await migrateRoleLabels();
+      await migrateDemoSeedData(source);
       await enableRowLevelSecurity(pool, [
         ...tables.map(({ name }) => name),
         'nvc_migration_state',
@@ -760,6 +926,7 @@ export async function initializeSupabaseDatabase(source: DatabaseSync) {
     await enableRowLevelSecurity(client, [...tables.map(({ name }) => name), 'nvc_migration_state']);
     await client.query('COMMIT');
     console.log(`Migrated ${tables.length} SQLite tables to Supabase PostgreSQL.`);
+    await migrateDemoSeedData(source);
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

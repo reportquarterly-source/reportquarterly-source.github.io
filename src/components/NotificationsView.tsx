@@ -47,7 +47,7 @@ export function NotificationsView({ onOpenSubmission, onNotificationsChanged }: 
     await apiFetch('/api/notifications/read-all', { method: 'POST' });
     setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
     onNotificationsChanged?.();
-    toast.success(t('सबै सूचना पठित चिन्ह लगाइयो।', 'All notifications marked as read.'));
+    toast.success(t('सबै सूचना पढिएको चिन्ह लगाइयो।', 'All notifications marked as read.'));
   };
 
   const handleChangePass = async (e: React.FormEvent) => {
@@ -106,7 +106,7 @@ export function NotificationsView({ onOpenSubmission, onNotificationsChanged }: 
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded hover:bg-slate-50"
               >
                 <CheckCheck className="w-3.5 h-3.5" />
-                {t('सबै पठित चिन्ह लगाउनुहोस्', 'Mark All Read')}
+                {t('सबै पढिएको चिन्ह लगाउनुहोस्', 'Mark All Read')}
               </button>
             )}
           </div>
@@ -145,7 +145,7 @@ export function NotificationsView({ onOpenSubmission, onNotificationsChanged }: 
                       onClick={() => markOneRead(n.id)}
                       className="text-[11px] font-medium text-slate-500 hover:text-[#0F294D]"
                     >
-                      {t('पठित', 'Mark read')}
+                      {t('पढिएको', 'Mark read')}
                     </button>
                   )}
                   {n.link_submission_id && onOpenSubmission && (

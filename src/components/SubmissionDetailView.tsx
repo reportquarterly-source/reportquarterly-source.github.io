@@ -467,7 +467,7 @@ export function SubmissionDetailView({ submissionId, onBack, onEditForm }: Props
           <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
             <div className="flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-[#0F294D]" />
-              <h3 className="text-sm font-bold text-[#0F294D]">{t('दुईतर्फी Feedback तथा निर्देशन', 'Two-Way Feedback & Directives')}</h3>
+              <h3 className="text-sm font-bold text-[#0F294D]">{t('Feedback तथा निर्देशन', 'Two-Way Feedback & Directives')}</h3>
             </div>
 
             {canGiveFeedback && (
@@ -523,7 +523,7 @@ export function SubmissionDetailView({ submissionId, onBack, onEditForm }: Props
 
             <div className="space-y-3 max-h-[420px] overflow-y-auto">
               {submission.feedbacks.length === 0 ? (
-                <p className="text-xs text-slate-500">{t('कुनै टिप्पणी दर्ता भएको छैन।', 'No feedback recorded yet.')}</p>
+                <p className="text-xs text-slate-500">{t('कुनै feedback दर्ता भएको छैन।', 'No feedback recorded yet.')}</p>
               ) : (
                 submission.feedbacks.map((fb) => (
                   <div key={fb.id} className="border border-slate-200 rounded-md p-3 space-y-2">
