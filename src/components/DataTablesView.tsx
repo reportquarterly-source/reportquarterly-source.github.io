@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpDown, Download, Printer, Search } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
 import { DashboardAnalytics } from '../types/index.ts';
 import { formatNum, formatPct } from '../utils/nepaliDate.ts';
 import { StatusTag } from './NvcLogo.tsx';
+import { SkeletonCard } from './ui/FeedbackStates.tsx';
 
 interface Props {
   onOpenSubmission: (submissionId: number) => void;
@@ -40,23 +41,59 @@ const TABLE_TABS: Array<{ id: TableId; np: string; en: string }> = [
 ];
 
 export function DataTablesView({ onOpenSubmission }: Props) {
-  const { apiFetch, apiDownload } = useAuth();
+  const { master, apiFetch, apiDownload } = useAuth();
   const { lang, t } = useI18n();
 
   const [activeTable, setActiveTable] = useState<TableId>('office_status');
+  const [fiscalYearIds, setFiscalYearIds] = useState<number[]>([2]);
+  const [quarterNumbers, setQuarterNumbers] = useState<number[]>([1]);
+  const fyInitRef = useRef(false);
   const [analytics, setAnalytics] = useState<DashboardAnalytics | null>(null);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
   const pageSize = 12;
 
   useEffect(() => {
-    apiFetch<DashboardAnalytics>('/api/analytics/dashboard?fiscalYearIds=2&quarterNumbers=1').then(setAnalytics);
-  }, []);
+    if (master && !fyInitRef.current) {
+      fyInitRef.current = true;
+      const activeFyId =
+        master.fiscal_years.find((fy) => fy.is_active)?.id ??
+        master.fiscal_years[master.fiscal_years.length - 1]?.id ??
+        2;
+      setFiscalYearIds([activeFyId]);
+    }
+  }, [master]);
+
+  const periodQuery = useMemo(() => {
+    const p = new URLSearchParams();
+    if (fiscalYearIds.length) p.set('fiscalYearIds', fiscalYearIds.join(','));
+    if (quarterNumbers.length) p.set('quarterNumbers', quarterNumbers.join(','));
+    return p.toString();
+  }, [fiscalYearIds, quarterNumbers]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    apiFetch<DashboardAnalytics>(`/api/analytics/dashboard?${periodQuery}`)
+      .then((data) => {
+        if (!cancelled) setAnalytics(data);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [periodQuery]);
 
   useEffect(() => {
     setPage(1);
-  }, [activeTable, search]);
+  }, [activeTable, search, periodQuery]);
+
+  const togglePeriodItem = (arr: number[], val: number) =>
+    arr.includes(val) && arr.length > 1 ? arr.filter((x) => x !== val) : arr.includes(val) ? arr : [...arr, val];
 
   const rows = useMemo(() => {
     if (!analytics) return [];
@@ -111,7 +148,7 @@ export function DataTablesView({ onOpenSubmission }: Props) {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => apiDownload(`/api/export/excel?type=${activeTable}`, `nvc_${activeTable}.xlsx`)}
+              onClick={() => apiDownload(`/api/export/excel?type=${activeTable}&${periodQuery}`, `nvc_${activeTable}.xlsx`)}
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#0F294D] text-white text-xs font-semibold rounded-md hover:bg-[#173a6b]"
             >
               <Download className="w-3.5 h-3.5" />
@@ -126,6 +163,54 @@ export function DataTablesView({ onOpenSubmission }: Props) {
               {t('Print / PDF', 'Print / PDF')}
             </button>
           </div>
+        </div>
+
+        {/* Period Filter (Fiscal Year & Quarter) */}
+        <div className="flex flex-wrap items-center gap-2 mb-4 pb-3 border-b border-slate-100 no-print">
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-md">
+            {master?.fiscal_years.map((fy) => {
+              const active = fiscalYearIds.includes(fy.id);
+              return (
+                <button
+                  key={fy.id}
+                  type="button"
+                  onClick={() => setFiscalYearIds((prev) => togglePeriodItem(prev, fy.id))}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded whitespace-nowrap transition-colors ${
+                    active ? 'bg-white text-[#0F294D] shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t('आ.व.', 'FY')} {lang === 'ne' ? fy.name_np : fy.code}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-md">
+            {[
+              { q: 1, np: 'पहिलो त्रैमासिक', en: 'Q1' },
+              { q: 2, np: 'दोस्रो', en: 'Q2' },
+              { q: 3, np: 'तेस्रो', en: 'Q3' },
+              { q: 4, np: 'चौथो', en: 'Q4' },
+            ].map((item) => {
+              const active = quarterNumbers.includes(item.q);
+              return (
+                <button
+                  key={item.q}
+                  type="button"
+                  onClick={() => setQuarterNumbers((prev) => togglePeriodItem(prev, item.q))}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded whitespace-nowrap transition-colors ${
+                    active ? 'bg-white text-[#0F294D] shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {lang === 'ne' ? item.np : item.en}
+                </button>
+              );
+            })}
+          </div>
+          {loading && (
+            <span className="text-xs text-slate-400 ml-2">
+              {t('तथ्याङ्क लोड हुँदैछ...', 'Loading data...')}
+            </span>
+          )}
         </div>
 
         {/* 12 Table Tabs */}
@@ -169,6 +254,9 @@ export function DataTablesView({ onOpenSubmission }: Props) {
         </div>
 
         {/* Dynamic Table Content */}
+        {loading && !analytics ? (
+          <SkeletonCard className="h-48" />
+        ) : (
         <div className="overflow-x-auto border border-slate-200 rounded-md">
           {activeTable === 'province_progress' && (
             <table className="w-full text-xs">
@@ -351,6 +439,7 @@ export function DataTablesView({ onOpenSubmission }: Props) {
             </table>
           )}
         </div>
+        )}
 
         {/* Pagination */}
         <div className="flex items-center justify-between pt-3 text-xs text-slate-600">

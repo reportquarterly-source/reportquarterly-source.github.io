@@ -1,4 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0f766e"/>
-  <path d="M16 48V16h7l9 15 9-15h7v32h-8V30L32 42 24 30v18z" fill="#fff"/>
+  <rect width="64" height="64" rx="12" fill="#0f766e"/>
+  <path d="M18 11h20l8 8v34H18z" fill="#fff"/>
+  <path d="M38 11v10h8" fill="none" stroke="#0f766e" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M23 28h18M23 34h18M23 40h13M23 46h16" fill="none" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round"/>
+  <title>निवेदनको ढाँचा कार्यान्वयन अनुगमन</title>
 </svg>

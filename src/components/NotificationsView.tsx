@@ -1,17 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Bell, CheckCheck, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
+import { useToast } from '../context/ToastContext.tsx';
 import { NotificationItem } from '../types/index.ts';
+import { EmptyState } from './ui/FeedbackStates.tsx';
 
 interface Props {
   onOpenSubmission?: (submissionId: number) => void;
+  onNotificationsChanged?: () => void;
 }
 
-export function NotificationsView({ onOpenSubmission }: Props) {
+export function NotificationsView({ onOpenSubmission, onNotificationsChanged }: Props) {
   const { apiFetch } = useAuth();
   const { lang, t } = useI18n();
+  const toast = useToast();
   const [items, setItems] = useState<NotificationItem[]>([]);
+  const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -26,9 +31,23 @@ export function NotificationsView({ onOpenSubmission }: Props) {
     load();
   }, []);
 
+  const unreadCount = useMemo(() => items.filter((n) => !n.is_read).length, [items]);
+  const visibleItems = useMemo(
+    () => (filter === 'unread' ? items.filter((n) => !n.is_read) : items),
+    [items, filter]
+  );
+
+  const markOneRead = async (id: number) => {
+    await apiFetch(`/api/notifications/${id}/read`, { method: 'POST' });
+    setItems((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+    onNotificationsChanged?.();
+  };
+
   const markAllRead = async () => {
     await apiFetch('/api/notifications/read-all', { method: 'POST' });
-    load();
+    setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    onNotificationsChanged?.();
+    toast.success(t('सबै सूचना पठित चिन्ह लगाइयो।', 'All notifications marked as read.'));
   };
 
   const handleChangePass = async (e: React.FormEvent) => {
@@ -41,51 +60,107 @@ export function NotificationsView({ onOpenSubmission }: Props) {
         body: JSON.stringify({ currentPassword, newPassword }),
       });
       setPassMsg(res.message);
+      toast.success(res.message);
       setCurrentPassword('');
       setNewPassword('');
     } catch (err: unknown) {
-      setPassErr(err instanceof Error ? err.message : 'Failed');
+      const msg = err instanceof Error ? err.message : 'Failed';
+      setPassErr(msg);
+      toast.error(msg);
     }
   };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <div className="lg:col-span-8 bg-white border border-slate-200 rounded-lg p-5">
-        <div className="flex items-center justify-between gap-4 mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-[#0F294D]" />
             <h2 className="text-base font-bold text-[#0F294D]">{t('सूचना तथा सन्देशहरू', 'Notifications & Alerts')}</h2>
           </div>
-          <button
-            type="button"
-            onClick={markAllRead}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded hover:bg-slate-50"
-          >
-            <CheckCheck className="w-3.5 h-3.5" />
-            {t('सबै पठित चिन्ह लगाउनुहोस्', 'Mark All Read')}
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex bg-slate-100 p-0.5 rounded-md text-xs">
+              <button
+                type="button"
+                onClick={() => setFilter('all')}
+                className={`px-2.5 py-1 rounded font-semibold ${
+                  filter === 'all' ? 'bg-white text-[#0F294D] shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                {t('सबै', 'All')} ({items.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilter('unread')}
+                className={`px-2.5 py-1 rounded font-semibold ${
+                  filter === 'unread' ? 'bg-white text-[#0F294D] shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                {t('नपढिएका', 'Unread')} ({unreadCount})
+              </button>
+            </div>
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                onClick={markAllRead}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded hover:bg-slate-50"
+              >
+                <CheckCheck className="w-3.5 h-3.5" />
+                {t('सबै पठित चिन्ह लगाउनुहोस्', 'Mark All Read')}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="divide-y divide-slate-200">
-          {items.length === 0 ? (
-            <p className="text-xs text-slate-500 py-6 text-center">{t('कुनै सूचना छैन।', 'No notifications.')}</p>
+          {visibleItems.length === 0 ? (
+            <EmptyState
+              title={filter === 'unread' ? t('नपढिएको सूचना छैन।', 'No unread notifications.') : t('कुनै सूचना छैन।', 'No notifications.')}
+              description={t('नयाँ प्रतिवेदन वा समीक्षासम्बन्धी सन्देशहरू यहाँ देखिनेछन्।', 'New submission or review alerts will appear here.')}
+            />
           ) : (
-            items.map((n) => (
-              <div key={n.id} className={`py-3.5 px-2 flex items-start justify-between gap-4 ${n.is_read ? 'opacity-70' : 'bg-blue-50/30'}`}>
-                <div>
-                  <p className="text-xs font-bold text-[#0F294D]">{lang === 'ne' ? n.title_np : n.title_en}</p>
-                  <p className="text-xs text-slate-700 mt-1">{lang === 'ne' ? n.message_np : n.message_en}</p>
-                  <p className="text-[10px] text-slate-400 mt-1">{n.created_at}</p>
+            visibleItems.map((n) => (
+              <div
+                key={n.id}
+                className={`py-3.5 px-3 flex items-start justify-between gap-4 rounded ${
+                  n.is_read ? 'opacity-75' : 'bg-blue-50/40'
+                }`}
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span
+                    className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
+                      n.is_read ? 'bg-slate-300' : 'bg-[#B91C1C]'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#0F294D]">{lang === 'ne' ? n.title_np : n.title_en}</p>
+                    <p className="text-xs text-slate-700 mt-1">{lang === 'ne' ? n.message_np : n.message_en}</p>
+                    <p className="text-[10px] text-slate-400 mt-1">{n.created_at}</p>
+                  </div>
                 </div>
-                {n.link_submission_id && onOpenSubmission && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenSubmission(n.link_submission_id!)}
-                    className="text-xs font-semibold text-[#0F294D] hover:underline shrink-0"
-                  >
-                    {t('खोल्नुहोस्', 'Open')}
-                  </button>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {!n.is_read && (
+                    <button
+                      type="button"
+                      onClick={() => markOneRead(n.id)}
+                      className="text-[11px] font-medium text-slate-500 hover:text-[#0F294D]"
+                    >
+                      {t('पठित', 'Mark read')}
+                    </button>
+                  )}
+                  {n.link_submission_id && onOpenSubmission && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!n.is_read) void markOneRead(n.id);
+                        onOpenSubmission(n.link_submission_id!);
+                      }}
+                      className="text-xs font-semibold text-[#0F294D] hover:underline"
+                    >
+                      {t('खोल्नुहोस्', 'Open')}
+                    </button>
+                  )}
+                </div>
               </div>
             ))
           )}

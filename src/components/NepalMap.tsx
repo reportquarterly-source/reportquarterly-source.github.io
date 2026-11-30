@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import nepalGeo from '../data/nepal-districts.json';
+import React, { useEffect, useMemo, useState } from 'react';
 import { DashboardAnalytics } from '../types/index.ts';
 import { PROVINCES } from '../data/nepalMasterData.ts';
 import { formatNum, formatPct } from '../utils/nepaliDate.ts';
+import { SkeletonCard } from './ui/FeedbackStates.tsx';
 
 interface Props {
   districtStats: DashboardAnalytics['districtStats'];
@@ -57,6 +57,20 @@ export function NepalMap({
 }: Props) {
   const [mapMode, setMapMode] = useState<'compliance' | 'province'>('compliance');
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [geoFeatures, setGeoFeatures] = useState<GeoFeature[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    import('../data/nepal-districts.json').then((mod) => {
+      if (!cancelled) {
+        const raw = (mod.default || mod) as unknown as { features: GeoFeature[] };
+        setGeoFeatures(raw.features);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const statsByGeoKey = useMemo(() => {
     const map = new Map<string, DashboardAnalytics['districtStats'][number]>();
@@ -65,7 +79,8 @@ export function NepalMap({
   }, [districtStats]);
 
   const projected = useMemo(() => {
-    const features = (nepalGeo as unknown as { features: GeoFeature[] }).features;
+    if (!geoFeatures) return [];
+    const features = geoFeatures;
     let minLon = Infinity;
     let maxLon = -Infinity;
     let minLat = Infinity;
@@ -131,10 +146,18 @@ export function NepalMap({
         d,
       };
     });
-  }, []);
+  }, [geoFeatures]);
 
   const hoveredStat = hoveredKey ? statsByGeoKey.get(hoveredKey) : null;
   const hoveredProvince = hoveredStat ? PROVINCES.find((p) => p.id === hoveredStat.province_id) : null;
+
+  if (!geoFeatures) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-lg p-5">
+        <SkeletonCard className="h-[340px]" />
+      </div>
+    );
+  }
 
   return (
     <div className="bg-white border border-slate-200 rounded-lg p-5">

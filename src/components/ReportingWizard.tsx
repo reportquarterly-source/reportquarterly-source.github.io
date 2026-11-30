@@ -4,7 +4,9 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Copy,
   Eye,
+  FileImage,
   FileText,
   Plus,
   Printer,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
+import { useToast } from '../context/ToastContext.tsx';
 import { OFFICIAL_INDICATORS } from '../data/nepalMasterData.ts';
 import {
   CertificationTier,
@@ -48,10 +51,12 @@ const STEPS = [
 ];
 
 export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
-  const { user, apiFetch } = useAuth();
+  const { user, token, apiFetch } = useAuth();
   const { lang, t } = useI18n();
+  const { showToast } = useToast();
 
   const [submission, setSubmission] = useState<SubmissionFull | null>(null);
+  const [prevQuarter, setPrevQuarter] = useState<Record<string, unknown> | null>(null);
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -71,6 +76,7 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
   // Upload state
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
   const [uploadCategory, setUploadCategory] = useState('approved_sample');
   const [uploadIndicatorNo, setUploadIndicatorNo] = useState<number | null>(null);
   const [previewAttachmentUrl, setPreviewAttachmentUrl] = useState<{ url: string; mime: string; name: string } | null>(null);
@@ -80,9 +86,10 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
     setLoading(true);
     setError('');
     try {
-      const data = await apiFetch<{ submission: SubmissionFull }>(`/api/submissions/${submissionId}`);
+      const data = await apiFetch<{ submission: SubmissionFull; previousQuarter?: Record<string, unknown> | null }>(`/api/submissions/${submissionId}`);
       const sub = data.submission;
       setSubmission(sub);
+      setPrevQuarter(data.previousQuarter ?? null);
       setSummary(sub.summary);
       setIndicators(sub.indicators);
       setServices(
@@ -180,25 +187,61 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
       });
       setSubmission(res.submission);
       dirtyRef.current = false;
-      setSaveMessage(
-        `${t('मस्यौदा सुरक्षित गरियो', 'Draft saved')} (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`
-      );
+      const msg = `${t('मस्यौदा सुरक्षित गरियो', 'Draft saved')} (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
+      setSaveMessage(msg);
+      if (!silent) showToast(msg, 'success');
     } catch (err: unknown) {
-      if (!silent) setError(err instanceof Error ? err.message : 'Failed to save draft');
+      const msg = err instanceof Error ? err.message : 'Failed to save draft';
+      if (!silent) {
+        setError(msg);
+        showToast(msg, 'error');
+      }
     } finally {
       if (!silent) setSaving(false);
     }
   };
 
+  const saveDraftRef = useRef(handleSaveDraft);
+  saveDraftRef.current = handleSaveDraft;
+
   // Auto-save every 20 seconds if dirty
   useEffect(() => {
+    if (!isEditable) return;
     const timer = setInterval(() => {
-      if (dirtyRef.current && isEditable) {
-        handleSaveDraft(true);
+      if (dirtyRef.current) {
+        saveDraftRef.current(true);
       }
     }, 20000);
     return () => clearInterval(timer);
-  });
+  }, [isEditable]);
+
+  // Warn before closing/reloading tab with unsaved changes
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (dirtyRef.current && isEditable) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isEditable]);
+
+  const handleCopyPreviousQuarter = () => {
+    if (!summary || !prevQuarter || !isEditable) return;
+    dirtyRef.current = true;
+    setSummary({
+      ...summary,
+      total_services: Number(prevQuarter.total_services ?? summary.total_services) || 0,
+      prepared_forms: Number(prevQuarter.prepared_forms ?? summary.prepared_forms) || 0,
+      approved_forms: Number(prevQuarter.approved_forms ?? summary.approved_forms) || 0,
+      in_use_forms: Number(prevQuarter.in_use_forms ?? summary.in_use_forms) || 0,
+    });
+    showToast(
+      t('अघिल्लो त्रैमासिकको तथ्याङ्क तानियो। कृपया अद्यावधिक गरी सुरक्षित गर्नुहोस्।', 'Copied previous quarter counts. Please review and save.'),
+      'info'
+    );
+  };
 
   // Section 1B Validations
   const sec1Validation = useMemo(() => {
@@ -286,8 +329,7 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
     return issues;
   }, [sec1Validation, serviceTotals, indicators, certifications, lang]);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, indNo: number | null = null, cat = uploadCategory) => {
-    const files = e.target.files;
+  const uploadFiles = async (files: FileList | File[], indNo: number | null = null, cat = uploadCategory) => {
     if (!files || files.length === 0 || !submission) return;
     setError('');
     setUploading(true);
@@ -319,15 +361,25 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
         setSubmission(res.submission);
       }
       setUploadProgress(100);
+      showToast(t('प्रमाण फाइल सफलतापूर्वक अपलोड भयो।', 'Attachment uploaded successfully.'), 'success');
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Upload failed');
+      const msg = err instanceof Error ? err.message : 'Upload failed';
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
       setTimeout(() => {
         setUploading(false);
         setUploadProgress(0);
       }, 400);
-      e.target.value = '';
     }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, indNo: number | null = null, cat = uploadCategory) => {
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      await uploadFiles(files, indNo, cat);
+    }
+    e.target.value = '';
   };
 
   const handleDeleteAttachment = async (attId: number) => {
@@ -335,23 +387,12 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
     try {
       const res = await apiFetch<{ submission: SubmissionFull }>(`/api/attachments/${attId}`, { method: 'DELETE' });
       setSubmission(res.submission);
+      showToast(t('फाइल हटाइयो।', 'Attachment deleted.'), 'info');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to delete attachment');
     }
   };
 
-  const openAttachmentPreview = async (attId: number, fileName: string, mime: string) => {
-    try {
-      const res = await fetch(apiUrl(`/api/attachments/${attId}/file`), {
-        headers: { Authorization: `Bearer ${localStorage.getItem('never') || ''}` },
-      });
-      void res;
-    } catch {
-      // handled via auth context below
-    }
-  };
-
-  const { token } = useAuth();
   const handleViewAttachment = async (attId: number, fileName: string, mime: string) => {
     try {
       const res = await fetch(apiUrl(`/api/attachments/${attId}/file`), {
@@ -384,9 +425,12 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
       });
       setSubmission(res.submission);
       dirtyRef.current = false;
+      showToast(t('प्रतिवेदन सफलतापूर्वक पेश गरियो।', 'Report submitted successfully.'), 'success');
       if (onSubmitted) onSubmitted(res.submission);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Submission failed');
+      const msg = err instanceof Error ? err.message : 'Submission failed';
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
       setSubmitting(false);
     }
@@ -604,9 +648,21 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
 
           {/* 1B */}
           <div className="pt-4 border-t border-slate-200">
-            <h4 className="text-sm font-bold text-[#0F294D] mb-3">
-              B. कार्यालयको सार्वजनिक सेवा तथा निवेदन ढाँचाको समष्टिगत तथ्याङ्क
-            </h4>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h4 className="text-sm font-bold text-[#0F294D]">
+                B. कार्यालयको सार्वजनिक सेवा तथा निवेदन ढाँचाको समष्टिगत तथ्याङ्क
+              </h4>
+              {isEditable && prevQuarter && (
+                <button
+                  type="button"
+                  onClick={handleCopyPreviousQuarter}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-[#0F294D]/30 bg-blue-50/70 text-[#0F294D] rounded-md hover:bg-blue-100/80 transition-colors"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  {t('अघिल्लो त्रैमासिकको तथ्याङ्क तान्नुहोस्', 'Copy from Previous Quarter')}
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {(
                 [
@@ -617,8 +673,19 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
                   ['free_available_forms', '५. निःशुल्क उपलब्ध ढाँचाको सङ्ख्या'],
                   ['digital_available_forms', '६. वेबसाइटमा/डिजिटल Format मा उपलब्ध सङ्ख्या'],
                 ] as const
-              ).map(([field, label]) => (
-                <div key={field} className="p-3 bg-slate-50 border border-slate-200 rounded-md">
+              ).map(([field, label]) => {
+                const hasFieldError =
+                  !summary.exception_approved &&
+                  ((field === 'prepared_forms' && summary.prepared_forms > summary.total_services) ||
+                    (field === 'approved_forms' && summary.approved_forms > summary.prepared_forms) ||
+                    (field === 'in_use_forms' && summary.in_use_forms > summary.approved_forms));
+                return (
+                <div
+                  key={field}
+                  className={`p-3 border rounded-md transition-colors ${
+                    hasFieldError ? 'bg-red-50/60 border-red-400' : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">{label}</label>
                   <input
                     type="number"
@@ -631,10 +698,13 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
                       const val = Math.max(0, Math.floor(Number(e.target.value) || 0));
                       setSummary({ ...summary, [field]: val });
                     }}
-                    className="w-full px-3 py-2 text-base font-mono font-bold text-[#0F294D] bg-white border border-slate-300 rounded-md tabular-nums disabled:bg-slate-100"
+                    className={`w-full px-3 py-2 text-base font-mono font-bold text-[#0F294D] bg-white border rounded-md tabular-nums disabled:bg-slate-100 ${
+                      hasFieldError ? 'border-red-400 focus:outline-none focus:ring-2 focus:ring-red-200' : 'border-slate-300'
+                    }`}
                   />
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {sec1Validation.errors.length > 0 && (
@@ -1388,33 +1458,58 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
             </div>
 
             {isEditable && (
-              <div className="flex flex-wrap items-center gap-3 p-3 bg-slate-50 border border-dashed border-slate-300 rounded-md">
-                <select
-                  value={uploadCategory}
-                  onChange={(e) => setUploadCategory(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                >
-                  <option value="approved_sample">स्वीकृत ढाँचाको नमुना</option>
-                  <option value="website_notice">वेबसाइट/सूचनापाटी प्रमाण</option>
-                  <option value="service_record">सेवा प्रवाहको समष्टिगत अभिलेख</option>
-                  <option value="signed_copy">हस्ताक्षरित/छाप लागेको प्रतिवेदन</option>
-                  <option value="other">अन्य</option>
-                </select>
-                <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#0F294D] text-white text-xs font-semibold rounded cursor-pointer hover:bg-[#173a6b]">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{t('फाइल छान्नुहोस् (PDF/JPG/PNG)', 'Choose Files (PDF/JPG/PNG)')}</span>
-                  <input
-                    type="file"
-                    multiple
-                    accept=".pdf,.jpg,.jpeg,.png"
-                    className="hidden"
-                    onChange={(e) => handleFileUpload(e, uploadIndicatorNo, uploadCategory)}
-                  />
-                </label>
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    uploadFiles(e.dataTransfer.files, uploadIndicatorNo, uploadCategory);
+                  }
+                }}
+                className={`p-4 border-2 border-dashed rounded-lg transition-colors ${
+                  isDragging
+                    ? 'border-[#0F294D] bg-blue-50/70'
+                    : 'border-slate-300 bg-slate-50 hover:border-slate-400'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <select
+                      value={uploadCategory}
+                      onChange={(e) => setUploadCategory(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                    >
+                      <option value="approved_sample">स्वीकृत ढाँचाको नमुना</option>
+                      <option value="website_notice">वेबसाइट/सूचनापाटी प्रमाण</option>
+                      <option value="service_record">सेवा प्रवाहको समष्टिगत अभिलेख</option>
+                      <option value="signed_copy">हस्ताक्षरित/छाप लागेको प्रतिवेदन</option>
+                      <option value="other">अन्य</option>
+                    </select>
+                    <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#0F294D] text-white text-xs font-semibold rounded cursor-pointer hover:bg-[#173a6b]">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{t('फाइल छान्नुहोस् (PDF/JPG/PNG)', 'Choose Files (PDF/JPG/PNG)')}</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept=".pdf,.jpg,.jpeg,.png"
+                        className="hidden"
+                        onChange={(e) => handleFileUpload(e, uploadIndicatorNo, uploadCategory)}
+                      />
+                    </label>
+                  </div>
+                  <span className="text-[11px] text-slate-500">
+                    {t('वा फाइल यहाँ ड्र्याग गरी छोड्नुहोस् (अधिकतम ५ MB)', 'Or drag and drop files here (max 5 MB)')}
+                  </span>
+                </div>
                 {uploading && (
-                  <div className="flex items-center gap-2 text-xs text-[#0F294D] font-medium">
-                    <div className="w-28 h-2 bg-slate-200 rounded-full overflow-hidden">
-                      <div className="h-full bg-[#0F294D]" style={{ width: `${uploadProgress}%` }} />
+                  <div className="mt-3 flex items-center gap-2 text-xs text-[#0F294D] font-medium">
+                    <div className="w-36 h-2 bg-slate-200 rounded-full overflow-hidden">
+                      <div className="h-full bg-[#0F294D] transition-all" style={{ width: `${uploadProgress}%` }} />
                     </div>
                     <span>{uploadProgress}%</span>
                   </div>
@@ -1426,9 +1521,13 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
             {submission.attachments.length > 0 && (
               <div className="divide-y divide-slate-200 border border-slate-200 rounded-md">
                 {submission.attachments.map((att) => (
-                  <div key={att.id} className="p-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div key={att.id} className="p-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50">
                     <div className="flex items-center gap-2 min-w-0">
-                      <FileText className="w-4 h-4 text-[#0F294D] shrink-0" />
+                      {att.mime_type.includes('pdf') ? (
+                        <FileText className="w-4 h-4 text-[#B91C1C] shrink-0" />
+                      ) : (
+                        <FileImage className="w-4 h-4 text-[#0F294D] shrink-0" />
+                      )}
                       <span className="font-medium text-slate-800 truncate">{att.file_name}</span>
                       <span className="text-slate-400 shrink-0">· {(att.file_size / 1024).toFixed(1)} KB</span>
                     </div>
@@ -1624,8 +1723,8 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
         </div>
       )}
 
-      {/* Wizard Footer Prev / Next */}
-      <div className="flex items-center justify-between pt-1">
+      {/* Sticky Wizard Bottom Action Bar */}
+      <div className="sticky bottom-0 z-20 bg-white/95 backdrop-blur border border-slate-200 rounded-lg px-4 py-3 shadow-[0_-4px_14px_rgba(15,41,77,0.08)] flex flex-wrap items-center justify-between gap-3 no-print">
         <button
           type="button"
           disabled={step === 1}
@@ -1635,18 +1734,39 @@ export function ReportingWizard({ submissionId, onBack, onSubmitted }: Props) {
           <ArrowLeft className="w-3.5 h-3.5" />
           {t('अघिल्लो खण्ड', 'Previous')}
         </button>
-        <button
-          type="button"
-          disabled={step === 6}
-          onClick={() => {
-            if (dirtyRef.current && isEditable) handleSaveDraft(true);
-            setStep((s) => Math.min(6, s + 1));
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0F294D] text-white rounded-md text-xs font-semibold hover:bg-[#173a6b] disabled:opacity-40"
-        >
-          {t('अर्को खण्ड', 'Next')}
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+
+        <div className="flex items-center gap-3 text-xs text-slate-500">
+          <span className="font-semibold text-[#0F294D] tabular-nums">
+            {t(`खण्ड ${toDevanagariDigits(step)} / ६`, `Step ${step} / 6`)}
+          </span>
+          {saveMessage && <span className="hidden sm:inline text-emerald-700 font-medium">· {saveMessage}</span>}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {isEditable && (
+            <button
+              type="button"
+              onClick={() => handleSaveDraft(false)}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-slate-300 bg-white rounded-md text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {saving ? t('सुरक्षित हुँदै...', 'Saving...') : t('मस्यौदा सुरक्षित', 'Save Draft')}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={step === 6}
+            onClick={() => {
+              if (dirtyRef.current && isEditable) handleSaveDraft(true);
+              setStep((s) => Math.min(6, s + 1));
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0F294D] text-white rounded-md text-xs font-semibold hover:bg-[#173a6b] disabled:opacity-40"
+          >
+            {t('अर्को खण्ड', 'Next')}
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Modals */}

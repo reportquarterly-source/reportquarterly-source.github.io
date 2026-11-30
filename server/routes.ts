@@ -1678,7 +1678,9 @@ apiRouter.post('/notifications/read-all', requireAuth, async (req: AuthRequest, 
       ...officeIds
     );
   } else {
-    await db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(user.id);
+    await db
+      .prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ? OR (user_id IS NULL AND office_id IS NULL)')
+      .run(user.id);
   }
   res.json({ ok: true });
 });

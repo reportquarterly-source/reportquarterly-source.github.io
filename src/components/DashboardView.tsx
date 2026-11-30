@@ -19,6 +19,8 @@ import { formatNum, formatPct, toDevanagariDigits } from '../utils/nepaliDate.ts
 import { getNepaliCalendarApi } from '../utils/nepaliCalendar.ts';
 import { NepalMap } from './NepalMap.tsx';
 import { StatusTag } from './NvcLogo.tsx';
+import { SearchableSelect } from './ui/SearchableSelect.tsx';
+import { SkeletonCard } from './ui/FeedbackStates.tsx';
 
 interface Props {
   onOpenSubmission: (submissionId: number) => void;
@@ -47,6 +49,21 @@ export function DashboardView({ onOpenSubmission }: Props) {
   const { lang, t } = useI18n();
 
   const [filters, setFilters] = useState<DashboardFilters>(DEFAULT_FILTERS);
+  const fyInitializedRef = useRef(false);
+  const activeFyId = useMemo(
+    () =>
+      master?.fiscal_years.find((fy) => fy.is_active)?.id ??
+      master?.fiscal_years[master.fiscal_years.length - 1]?.id ??
+      2,
+    [master]
+  );
+
+  useEffect(() => {
+    if (master && !fyInitializedRef.current) {
+      fyInitializedRef.current = true;
+      setFilters((f) => ({ ...f, fiscalYearIds: [activeFyId] }));
+    }
+  }, [master, activeFyId]);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [analytics, setAnalytics] = useState<DashboardAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
@@ -140,6 +157,125 @@ export function DashboardView({ onOpenSubmission }: Props) {
     if (!master) return [];
     return Array.from(new Set(master.offices.map((o) => o.office_type_np)));
   }, [master]);
+
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string; onRemove: () => void }> = [];
+    if (filters.govtLevels.length) {
+      const lvlMap: Record<string, string> = {
+        federal: t('संघीय तह', 'Federal'),
+        provincial: t('प्रदेश तह', 'Provincial'),
+        local: t('स्थानीय तह', 'Local'),
+      };
+      chips.push({
+        key: 'govtLevel',
+        label: `${t('तह', 'Level')}: ${lvlMap[filters.govtLevels[0]] || filters.govtLevels[0]}`,
+        onRemove: () => setFilters((f) => ({ ...f, govtLevels: [] })),
+      });
+    }
+    if (filters.ministryIds.length && master) {
+      const m = master.ministries.find((x) => x.id === filters.ministryIds[0]);
+      if (m) {
+        chips.push({
+          key: 'ministry',
+          label: `${t('मन्त्रालय', 'Ministry')}: ${lang === 'ne' ? m.name_np : m.name_en}`,
+          onRemove: () => setFilters((f) => ({ ...f, ministryIds: [], departmentIds: [] })),
+        });
+      }
+    }
+    if (filters.departmentIds.length && master) {
+      const d = master.departments.find((x) => x.id === filters.departmentIds[0]);
+      if (d) {
+        chips.push({
+          key: 'department',
+          label: `${t('विभाग', 'Dept')}: ${lang === 'ne' ? d.name_np : d.name_en}`,
+          onRemove: () => setFilters((f) => ({ ...f, departmentIds: [] })),
+        });
+      }
+    }
+    if (filters.provinceIds.length && master) {
+      const p = master.provinces.find((x) => x.id === filters.provinceIds[0]);
+      if (p) {
+        chips.push({
+          key: 'province',
+          label: `${t('प्रदेश', 'Province')}: ${lang === 'ne' ? p.name_np : p.name_en}`,
+          onRemove: () => setFilters((f) => ({ ...f, provinceIds: [], districtIds: [], localLevelIds: [] })),
+        });
+      }
+    }
+    if (filters.districtIds.length && master) {
+      const dist = master.districts.find((x) => x.id === filters.districtIds[0]);
+      if (dist) {
+        chips.push({
+          key: 'district',
+          label: `${t('जिल्ला', 'District')}: ${lang === 'ne' ? dist.name_np : dist.name_en}`,
+          onRemove: () => setFilters((f) => ({ ...f, districtIds: [], localLevelIds: [] })),
+        });
+      }
+    }
+    if (filters.localLevelIds.length && master) {
+      const ll = master.local_levels.find((x) => x.id === filters.localLevelIds[0]);
+      if (ll) {
+        chips.push({
+          key: 'localLevel',
+          label: `${t('स्थानीय तह', 'Local')}: ${ll.name_np}`,
+          onRemove: () => setFilters((f) => ({ ...f, localLevelIds: [] })),
+        });
+      }
+    }
+    if (filters.officeTypes.length) {
+      chips.push({
+        key: 'officeType',
+        label: `${t('प्रकार', 'Type')}: ${filters.officeTypes[0]}`,
+        onRemove: () => setFilters((f) => ({ ...f, officeTypes: [] })),
+      });
+    }
+    if (filters.officeIds.length && master) {
+      const o = master.offices.find((x) => x.id === filters.officeIds[0]);
+      if (o) {
+        chips.push({
+          key: 'office',
+          label: `${t('कार्यालय', 'Office')}: ${lang === 'ne' ? o.name_np : o.name_en}`,
+          onRemove: () => setFilters((f) => ({ ...f, officeIds: [] })),
+        });
+      }
+    }
+    if (filters.statuses.length) {
+      chips.push({
+        key: 'status',
+        label: `${t('अवस्था', 'Status')}: ${filters.statuses[0]}`,
+        onRemove: () => setFilters((f) => ({ ...f, statuses: [] })),
+      });
+    }
+    if (filters.implState) {
+      chips.push({
+        key: 'implState',
+        label: `${t('कार्यान्वयन', 'Tier')}: ${filters.implState}`,
+        onRemove: () => setFilters((f) => ({ ...f, implState: '' })),
+      });
+    }
+    if (filters.indicatorNo) {
+      chips.push({
+        key: 'indicator',
+        label: t(`सूचक नं. ${toDevanagariDigits(filters.indicatorNo)}`, `Indicator #${filters.indicatorNo}`),
+        onRemove: () => setFilters((f) => ({ ...f, indicatorNo: null })),
+      });
+    }
+    if (filters.dateFrom) {
+      chips.push({
+        key: 'dateFrom',
+        label: `${t('देखि', 'From')}: ${formatFilterDate(filters.dateFrom)}`,
+        onRemove: () => setFilters((f) => ({ ...f, dateFrom: '' })),
+      });
+    }
+    if (filters.dateTo) {
+      chips.push({
+        key: 'dateTo',
+        label: `${t('सम्म', 'To')}: ${formatFilterDate(filters.dateTo)}`,
+        onRemove: () => setFilters((f) => ({ ...f, dateTo: '' })),
+      });
+    }
+    return chips;
+  }, [filters, master, lang, t]);
 
   const kpiCards = useMemo(() => {
     if (!analytics) return [];
@@ -235,7 +371,7 @@ export function DashboardView({ onOpenSubmission }: Props) {
             </button>
             <button
               type="button"
-              onClick={() => setFilters(DEFAULT_FILTERS)}
+              onClick={() => setFilters({ ...DEFAULT_FILTERS, fiscalYearIds: [activeFyId] })}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-md text-slate-600 hover:bg-slate-50 whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -271,32 +407,32 @@ export function DashboardView({ onOpenSubmission }: Props) {
 
             <div>
               <label className="block font-semibold text-slate-600 mb-1">{t('मन्त्रालय', 'Ministry')}</label>
-              <select
-                value={filters.ministryIds[0] || ''}
-                onChange={(e) => setFilters((f) => ({ ...f, ministryIds: e.target.value ? [Number(e.target.value)] : [], departmentIds: [] }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-              >
-                <option value="">{t('सबै मन्त्रालय', 'All Ministries')}</option>
-                {master.ministries.map((m) => (
-                  <option key={m.id} value={m.id}>{lang === 'ne' ? m.name_np : m.name_en}</option>
-                ))}
-              </select>
+              <SearchableSelect
+                value={filters.ministryIds[0] ? String(filters.ministryIds[0]) : ''}
+                onChange={(val) =>
+                  setFilters((f) => ({ ...f, ministryIds: val ? [Number(val)] : [], departmentIds: [] }))
+                }
+                placeholder={t('सबै मन्त्रालय', 'All Ministries')}
+                options={master.ministries.map((m) => ({
+                  value: String(m.id),
+                  label: lang === 'ne' ? m.name_np : m.name_en,
+                }))}
+              />
             </div>
 
             <div>
               <label className="block font-semibold text-slate-600 mb-1">{t('विभाग / निकाय', 'Department')}</label>
-              <select
-                value={filters.departmentIds[0] || ''}
-                onChange={(e) => setFilters((f) => ({ ...f, departmentIds: e.target.value ? [Number(e.target.value)] : [] }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-              >
-                <option value="">{t('सबै विभाग', 'All Departments')}</option>
-                {master.departments
+              <SearchableSelect
+                value={filters.departmentIds[0] ? String(filters.departmentIds[0]) : ''}
+                onChange={(val) => setFilters((f) => ({ ...f, departmentIds: val ? [Number(val)] : [] }))}
+                placeholder={t('सबै विभाग', 'All Departments')}
+                options={master.departments
                   .filter((d) => !filters.ministryIds.length || filters.ministryIds.includes(d.ministry_id))
-                  .map((d) => (
-                    <option key={d.id} value={d.id}>{lang === 'ne' ? d.name_np : d.name_en}</option>
-                  ))}
-              </select>
+                  .map((d) => ({
+                    value: String(d.id),
+                    label: lang === 'ne' ? d.name_np : d.name_en,
+                  }))}
+              />
             </div>
 
             <div>
@@ -322,34 +458,34 @@ export function DashboardView({ onOpenSubmission }: Props) {
 
             <div>
               <label className="block font-semibold text-slate-600 mb-1">{t('जिल्ला (७७)', 'District (77)')}</label>
-              <select
-                value={filters.districtIds[0] || ''}
-                onChange={(e) => setFilters((f) => ({ ...f, districtIds: e.target.value ? [Number(e.target.value)] : [], localLevelIds: [] }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-              >
-                <option value="">{t('सबै जिल्ला', 'All Districts')}</option>
-                {master.districts
+              <SearchableSelect
+                value={filters.districtIds[0] ? String(filters.districtIds[0]) : ''}
+                onChange={(val) =>
+                  setFilters((f) => ({ ...f, districtIds: val ? [Number(val)] : [], localLevelIds: [] }))
+                }
+                placeholder={t('सबै जिल्ला', 'All Districts')}
+                options={master.districts
                   .filter((d) => !filters.provinceIds.length || filters.provinceIds.includes(d.province_id))
-                  .map((d) => (
-                    <option key={d.id} value={d.id}>{lang === 'ne' ? d.name_np : d.name_en}</option>
-                  ))}
-              </select>
+                  .map((d) => ({
+                    value: String(d.id),
+                    label: lang === 'ne' ? d.name_np : d.name_en,
+                  }))}
+              />
             </div>
 
             <div>
               <label className="block font-semibold text-slate-600 mb-1">{t('स्थानीय तह', 'Local Level')}</label>
-              <select
-                value={filters.localLevelIds[0] || ''}
-                onChange={(e) => setFilters((f) => ({ ...f, localLevelIds: e.target.value ? [Number(e.target.value)] : [] }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-              >
-                <option value="">{t('सबै स्थानीय तह', 'All Local Levels')}</option>
-                {master.local_levels
+              <SearchableSelect
+                value={filters.localLevelIds[0] ? String(filters.localLevelIds[0]) : ''}
+                onChange={(val) => setFilters((f) => ({ ...f, localLevelIds: val ? [Number(val)] : [] }))}
+                placeholder={t('सबै स्थानीय तह', 'All Local Levels')}
+                options={master.local_levels
                   .filter((l) => !filters.districtIds.length || filters.districtIds.includes(l.district_id))
-                  .map((l) => (
-                    <option key={l.id} value={l.id}>{l.name_np}</option>
-                  ))}
-              </select>
+                  .map((l) => ({
+                    value: String(l.id),
+                    label: l.name_np,
+                  }))}
+              />
             </div>
 
             <div>
@@ -368,16 +504,15 @@ export function DashboardView({ onOpenSubmission }: Props) {
 
             <div>
               <label className="block font-semibold text-slate-600 mb-1">{t('कार्यालयको नाम', 'Office Name')}</label>
-              <select
-                value={filters.officeIds[0] || ''}
-                onChange={(e) => setFilters((f) => ({ ...f, officeIds: e.target.value ? [Number(e.target.value)] : [] }))}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-              >
-                <option value="">{t('सबै कार्यालय', 'All Offices')}</option>
-                {master.offices.map((o) => (
-                  <option key={o.id} value={o.id}>{lang === 'ne' ? o.name_np : o.name_en}</option>
-                ))}
-              </select>
+              <SearchableSelect
+                value={filters.officeIds[0] ? String(filters.officeIds[0]) : ''}
+                onChange={(val) => setFilters((f) => ({ ...f, officeIds: val ? [Number(val)] : [] }))}
+                placeholder={t('सबै कार्यालय', 'All Offices')}
+                options={master.offices.map((o) => ({
+                  value: String(o.id),
+                  label: lang === 'ne' ? o.name_np : o.name_en,
+                }))}
+              />
             </div>
 
             <div>
@@ -493,14 +628,45 @@ export function DashboardView({ onOpenSubmission }: Props) {
         )}
       </div>
 
+      {activeFilterChips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold text-slate-500">
+            {t('सक्रिय फिल्टर:', 'Active filters:')}
+          </span>
+          {activeFilterChips.map((chip) => (
+            <span
+              key={chip.key}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0F294D]/10 text-[#0F294D] text-xs font-medium"
+            >
+              <span>{chip.label}</span>
+              <button
+                type="button"
+                onClick={chip.onRemove}
+                aria-label={t('फिल्टर हटाउनुहोस्', 'Remove filter')}
+                className="hover:text-[#B91C1C] transition-colors"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+          {activeFilterChips.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setFilters({ ...DEFAULT_FILTERS, fiscalYearIds: [activeFyId] })}
+              className="text-[11px] font-semibold text-[#B91C1C] hover:underline ml-1"
+            >
+              {t('सबै हटाउनुहोस्', 'Clear all')}
+            </button>
+          )}
+        </div>
+      )}
+
       {error && <div className="p-3 bg-red-50 border border-red-200 text-xs text-red-800 rounded">{error}</div>}
 
       {/* 10 Interactive KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         {loading && !analytics
-          ? Array.from({ length: 10 }).map((_, idx) => (
-              <div key={idx} className="bg-white border border-slate-200 rounded-lg p-4 h-24 animate-pulse" />
-            ))
+          ? Array.from({ length: 10 }).map((_, idx) => <SkeletonCard key={idx} className="h-24" />)
           : kpiCards.map((card) => (
               <button
                 key={card.key}
