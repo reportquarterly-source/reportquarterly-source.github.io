@@ -260,6 +260,12 @@ function MainShell() {
     }
   })();
 
+  const handleLogout = () => {
+    if (window.confirm(t('के तपाईं लगआउट गर्न चाहनुहुन्छ?', 'Are you sure you want to log out?'))) {
+      logout();
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F4F6F9] flex flex-col lg:flex-row">
       {/* Mobile backdrop */}
@@ -364,6 +370,16 @@ function MainShell() {
           )}
         </nav>
 
+        <div className="p-3 border-t border-white/10">
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium border border-white/20 hover:bg-red-700/80 rounded-md text-white"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            {t('लगआउट गर्नुहोस्', 'Sign Out')}
+          </button>
+        </div>
       </aside>
 
       {/* Main Content Area */}

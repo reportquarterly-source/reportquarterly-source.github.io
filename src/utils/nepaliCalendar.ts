@@ -30,3 +30,7 @@ export function getNepaliCalendarApi(): NepaliCalendarApi {
   }
   return calendar;
 }
+
+export function isFiscalYearVisible(fiscalYearCode: string): boolean {
+  return fiscalYearCode !== '2084/85' || getNepaliCalendarApi().getCurrentDate() >= '2084-04-01';
+}

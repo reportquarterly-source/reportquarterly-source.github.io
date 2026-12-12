@@ -248,7 +248,7 @@ export function LoginPage() {
         <div className="lg:col-span-7 space-y-6">
           <div className="bg-white/90 backdrop-blur-sm border border-slate-200 rounded-lg p-6 sm:p-8">
             <p className="text-xs font-semibold text-[#B91C1C] tracking-wide mb-2">
-              {t('निर्णय मिति: २०८३/०४/२१ · एकीकृत डिजिटल अनुगमन पोर्टल', 'Decision Date: 2083/04/21 BS · Unified Digital Monitoring Portal')}
+              {t('एकीकृत डिजिटल अनुगमन पोर्टल', 'Unified Digital Monitoring Portal')}
             </p>
             <h2 className="text-2xl sm:text-3xl font-bold text-[#0F294D] leading-snug mb-3">
               {t(
@@ -258,7 +258,7 @@ export function LoginPage() {
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed mb-6">
               {t(
-                'नेपालभरका संघीय, प्रदेश र स्थानीय तहका सरकारी कार्यालयहरूले त्रैमासिक प्रगति प्रतिवेदन अनलाइन भर्न, प्रमाण संलग्न गरी प्रमाणीकरण गर्न तथा राष्ट्रिय सतर्कता केन्द्रले देशभरको कार्यान्वयन अवस्था अनुगमन एवं विश्लेषण गर्न तयार गरिएको प्रणाली।',
+                'सरकारी कार्यालयहरूले त्रैमासिक प्रगति प्रतिवेदन अनलाइन भर्न, प्रमाण संलग्न गरी प्रमाणीकरण गर्न तथा राष्ट्रिय सतर्कता केन्द्रले कार्यान्वयन अवस्था अनुगमन एवं विश्लेषण गर्न तयार गरिएको पोर्टल।',
                 'Official national monitoring platform enabling federal, provincial, and local government offices across Nepal to submit standardized quarterly progress reports with evidence and enabling the National Vigilance Center to review and analyze national compliance.'
               )}
             </p>

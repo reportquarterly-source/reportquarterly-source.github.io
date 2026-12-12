@@ -3,6 +3,7 @@ import { Database, Download, Pencil, Plus, Shield, Trash2, Users } from 'lucide-
 import { useAuth } from '../context/AuthContext.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
 import { GovtLevel } from '../types/index.ts';
+import { isFiscalYearVisible } from '../utils/nepaliCalendar.ts';
 
 interface AdminUserRow {
   id: number;
@@ -317,7 +318,7 @@ export function AdminConsoleView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {master.reporting_periods.map((p) => (
+                {master.reporting_periods.filter((p) => isFiscalYearVisible(p.fiscal_year_code)).map((p) => (
                   <tr key={p.id}>
                     <td className="p-2.5 font-bold">{p.fiscal_year_np}</td>
                     <td className="p-2.5">{lang === 'ne' ? p.quarter_name_np : p.quarter_name_en}</td>
